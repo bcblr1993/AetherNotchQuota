@@ -1,6 +1,7 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
@@ -29,11 +30,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let avatarLoader = AccountAvatars()
     var recoveryItem: NSStatusItem?
     var displayMode: DisplayMode = .island
+    var islandPlacement: IslandPlacement = .notch
+    var menuBarStyle: MenuBarStyle = .single
+    var focusPreferences = QuotaFocusPreferences()
     var quotaStatusItem: NSStatusItem?
+    var multiMenuSignature: String?
     var overviewPopover: NSPopover?
     let overviewModel = OverviewModel()
     var overviewTimer: Timer?
     var sidebar: SidebarController?
+    var companion: LivingCompanionHost?
+    var dashboardPanel: LivingFloatingPanel?
+    var dashboardObserver: NSObjectProtocol?
+    let globalHotkey = GlobalHotkeyController()
+    var globalHotkeyEnabled = false
+    var globalHotkeyPreset: GlobalHotkeyPreset = .optShiftQ
     var settingsWindow: NSWindow?
     lazy var quotaNotifications = QuotaNotifications()
     var notificationStatus = ""
@@ -101,6 +112,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             automaticRotation = UserDefaults.standard.object(forKey: "automaticRotation") as? Bool ?? true
         }
         if !demo && !testMode { loadAccountPreferences(); loadTemporaryVisibility(); loadDisplayMode() }
+        if !demo && !testMode {
+            let defaults = UserDefaults.standard
+            focusPreferences = QuotaFocusPreferences.load(from: defaults)
+            globalHotkeyEnabled = defaults.bool(forKey: GlobalHotkeyPreset.enabledPreferenceKey)
+            globalHotkeyPreset = GlobalHotkeyPreset.restored(defaults.string(forKey: GlobalHotkeyPreset.presetPreferenceKey))
+            globalHotkey.onTrigger = { [weak self] in self?.toggleDashboardPanel() }
+            globalHotkey.configure(enabled: globalHotkeyEnabled, preset: globalHotkeyPreset)
+        }
         updateScreen()
         if demo || testMode { loadDemo() }
         discoverInstalled(); updateView(); show()
@@ -109,19 +128,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         refreshTimer?.tolerance = 15
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             if self?.testMode == true { return event }
-            if event.type == .keyDown && event.keyCode == 53 { self?.rest() }
-            else { self?.activity() }
+            if event.type == .keyDown && event.keyCode == 53 {
+                if self?.dashboardPanel?.isVisible == true { self?.closeDashboard() }
+                else { self?.rest() }
+            } else { self?.activity() }
             return event
         }
         displayObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.updateScreen() } }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
             powerObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshSuspended = true; self?.closeOverview(); self?.sidebar?.hide(); self?.scheduleRotation() }
+                Task { @MainActor [weak self] in
+                    self?.refreshSuspended = true
+                    self?.closeOverview()
+                    self?.closeDashboard()
+                    self?.sidebar?.hide()
+                    self?.companion?.hide()
+                    self?.scheduleRotation()
+                }
             })
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             powerObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshSuspended = false; self?.reconcileTemporaryHide(); self?.updateScreen(); self?.refreshAll(); self?.scheduleRotation(); self?.sidebar?.handleSystemWake() }
+                Task { @MainActor [weak self] in
+                    self?.refreshSuspended = false
+                    self?.reconcileTemporaryHide()
+                    self?.updateScreen()
+                    self?.refreshAll()
+                    self?.scheduleRotation()
+                    self?.companion?.handleSystemWake()
+                }
             })
         }
         powerObservers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -154,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
     func updateScreen() {
-        closeOverview(); sidebar?.screenChanged()
+        closeOverview(); closeDashboard(); sidebar?.screenChanged(); companion?.screenChanged()
         screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return }
         topHeight = max(28, screen.safeAreaInsets.top)
@@ -165,22 +200,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
     func resize(animated: Bool = false) {
         guard displayMode == .island, let screen, panel != nil else { return }
-        let compact = cameraWidth > 0 ? cameraWidth + 94 : 100
         let expanded = quotaView.expanded
-        let width = expanded ? max(276, compact) : compact
-        let rows = min(QuotaView.maxVisibleRows, states[target]?.snapshot?.windows.count ?? 0)
+        let allRows = states[target]?.snapshot?.windows ?? []
+        let hidden = focusPreferences.hiddenIDs(for: target.id)
+        let visibleCount = max(0, allRows.count - hidden.count)
+        let effectiveRows = (visibleCount > 0 ? visibleCount : allRows.count)
+        let rows = min(QuotaView.maxVisibleRows, effectiveRows)
         let detailHeight: CGFloat = rows == 0 ? 105 : CGFloat(12 + 39 + rows * 32 + 29)
-        let height = topHeight + (expanded ? detailHeight : 0)
-        let target = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height, width: width, height: height)
+
+        let floating = (islandPlacement == .belowMenuBar)
+        quotaView.floatingBelowMenuBar = floating
+        panel.level = floating ? .floating : (.statusBar + 1)
+
+        let compact = floating ? QuotaView.belowMenuBarCompactWidth : (cameraWidth > 0 ? cameraWidth + 94 : 100)
+        let headerH = floating ? QuotaView.belowMenuBarHeight : topHeight
+        let width = expanded ? max(floating ? 286 : 276, compact) : compact
+        let height = headerH + (expanded ? detailHeight : 0)
+        let topAnchorY = floating ? (screen.visibleFrame.maxY - 4) : screen.frame.maxY
+        let targetFrame = NSRect(x: screen.frame.midX - width / 2, y: topAnchorY - height, width: width, height: height)
         quotaView.update()
-        guard panel.frame != target else { return }
+        guard panel.frame != targetFrame else { return }
         if animated && panel.isVisible && motionDuration > 0 {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = motionDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                panel.animator().setFrame(target, display: true)
+                panel.animator().setFrame(targetFrame, display: true)
             }
-        } else { panel.setFrame(target, display: panel.isVisible) }
+        } else { panel.setFrame(targetFrame, display: panel.isVisible) }
     }
     func discoverInstalled() {
         let candidates = testMode ? (smokeInstalled ?? Provider.allCases) : demo ? Provider.allCases : Provider.allCases.filter { Installation.app($0.title) != nil }
@@ -203,6 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
     func updateView(animated: Bool = false) {
         if settingsWindow?.isVisible == true { objectWillChange.send() }
+        persistSanitizedQuotaCacheIfNeeded()
+        updateCompanion()
         if displayMode == .sidebar { updateSidebar(); return }
         if displayMode == .menuBar { updateMenuBarPresentation(); return }
         quotaView.provider = provider
@@ -213,8 +261,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             let number = target.instance.flatMap { item in instances.firstIndex(where: { $0.id == item.id }) }.map { String($0 + 2) } ?? "1"
             quotaView.accountImage = accountAvatars[target.id] ?? AvatarImage.placeholder(number)
         }
+        quotaView.headlineRemaining = headlineRemaining(for: target)
+        quotaView.hiddenWindowIDs = focusPreferences.hiddenIDs(for: target.id)
         quotaView.state = states[target] ?? DisplayState()
         resize(animated: animated)
+    }
+
+    func persistSanitizedQuotaCacheIfNeeded() {
+        guard !demo && !testMode && !refreshSuspended else { return }
+        let entries = visibleTargets.map { candidate in
+            let state = states[candidate] ?? DisplayState()
+            let windows = (state.snapshot?.windows ?? []).map {
+                SanitizedQuotaCache.Entry.WindowEntry(label: L10n.quotaLabel($0.label), remaining: $0.remaining, reset: $0.reset)
+            }
+            return SanitizedQuotaCache.Entry(
+                id: candidate.id,
+                provider: candidate.provider.rawValue,
+                title: displayTitle(candidate),
+                headlineRemaining: headlineRemaining(for: candidate),
+                stale: state.stale || state.error != nil,
+                windows: windows
+            )
+        }
+        SanitizedQuotaCache.write(SanitizedQuotaCache(updatedAt: Date(), entries: entries))
     }
     func activity() {
         guard displayMode == .island else { return }
@@ -258,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         activeMenu?.cancelTracking()
         idleTimer?.invalidate(); idleTimer = nil
         quotaView.expanded = false
+        updateCompanion()
         if displayMode == .sidebar { panel.orderOut(nil); sidebar?.dismiss(animated: false); updateSidebar(); return }
         if displayMode == .menuBar { panel.orderOut(nil); closeOverview(); updateMenuBarPresentation(); return }
         guard !temporarilyHidden, !installed.isEmpty else {
@@ -367,8 +437,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                     self.quotaNotifications.observe(snapshot, account: candidate.id, title: self.accountLabel(candidate))
                 }
                 if candidate == self.target || self.displayMode != .island { self.updateView(animated: true) }
-                if !restored.isEmpty, self.displayMode == .sidebar {
-                    self.sidebar?.showQuotaRecovery(accountID: candidate.id, windows: restored)
+                if !restored.isEmpty {
+                    self.companion?.showQuotaRecovery(accountID: candidate.id, windows: restored)
                 }
                 if let identity { await self.updateAccountAvatar(identity, for: candidate, generation: generation) }
             } catch {
@@ -431,12 +501,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let preferences = NSMenuItem(title: L10n.text("偏好设置…"), action: #selector(openPreferences), keyEquivalent: ",")
         preferences.target = self; menu.addItem(preferences)
         let refresh = NSMenuItem(title: L10n.text("刷新额度"), action: #selector(manualRefresh), keyEquivalent: "r"); refresh.target = self; menu.addItem(refresh)
-        let hide = NSMenuItem(title: L10n.text("收起详情"), action: #selector(manualRest), keyEquivalent: "h"); hide.target = self; hide.isEnabled = !temporarilyHidden
-        if quotaView?.expanded == true && !temporarilyHidden { menu.addItem(hide) }
+        if quotaView?.expanded == true && !temporarilyHidden {
+            let hide = NSMenuItem(title: L10n.text("收起详情"), action: #selector(manualRest), keyEquivalent: "h")
+            hide.target = self; hide.isEnabled = true; menu.addItem(hide)
+        }
         menu.addItem(.separator())
-        let rotation = NSMenuItem(title: L10n.text("自动轮换（每分钟）"), action: #selector(toggleAutomaticRotation), keyEquivalent: "")
-        rotation.target = self; rotation.state = automaticRotation ? .on : .off
-        if displayMode != .sidebar { menu.addItem(rotation) }
+
         let choices = NSMenu()
         choices.autoenablesItems = false; choices.minimumWidth = 240
         for candidate in detectedApps {
@@ -450,57 +520,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let selection = NSMenuItem(title: L10n.text("显示的应用"), action: nil, keyEquivalent: "")
         selection.submenu = choices; menu.addItem(selection)
         appendAccountMenu(to: menu, inlineAccounts: choices)
+
+        // Flat top-level Desktop Companion submenu (no nested submenus, obeys depth contract)
+        let petMenu = NSMenu(); petMenu.autoenablesItems = false; petMenu.minimumWidth = 210
+        let petToggle = NSMenuItem(title: L10n.text("启用桌面灵宠"), action: #selector(toggleDesktopCompanion), keyEquivalent: "")
+        petToggle.target = self; petToggle.state = companion?.enabled == true ? .on : .off
+        petMenu.addItem(petToggle)
+        petMenu.addItem(.separator())
+        for style in SidebarAppearance.selectable {
+            let item = NSMenuItem(title: style.title, action: #selector(changeSidebarAppearance(_:)), keyEquivalent: "")
+            item.target = self; item.representedObject = style.rawValue
+            item.image = style.menuIcon
+            item.state = companion?.appearance == style ? .on : .off
+            petMenu.addItem(item)
+        }
+        petMenu.addItem(.separator())
+        let canPlay = companion?.canPlayCompanion == true
+        func addPlayAction(_ key: String, action: Selector, enabled: Bool = canPlay) {
+            let item = NSMenuItem(title: L10n.text(key), action: action, keyEquivalent: "")
+            item.target = self; item.isEnabled = enabled; petMenu.addItem(item)
+        }
+        addPlayAction("扔个星光球", action: #selector(throwCompanionOrb))
+        addPlayAction("喂颗星星零食", action: #selector(dropCompanionTreat))
+        addPlayAction("过来玩", action: #selector(recallCompanion))
+        addPlayAction("爬边偷看", action: #selector(climbCompanion))
+        addPlayAction("躲猫猫", action: #selector(peekCompanion))
+        addPlayAction("立刻打盹", action: #selector(napCompanion), enabled: companion?.panel.isVisible == true && companion?.appearance.isCharacter == true)
+        let stayPut = companion?.roamMode == .stayPut
+        addPlayAction(stayPut ? "恢复自由漫游" : "原地歇会儿", action: #selector(toggleCompanionStayPut), enabled: companion != nil)
+        petMenu.addItem(.separator())
+        let activities = NSMenuItem(title: L10n.text("小伙伴日常动作"), action: #selector(toggleCompanionActivities), keyEquivalent: "")
+        activities.target = self; activities.state = companion?.companionActivitiesEnabled == true ? .on : .off
+        petMenu.addItem(activities)
+        let interactive = NSMenuItem(title: L10n.text("活泼互动模式"), action: #selector(toggleInteractiveCompanion), keyEquivalent: "")
+        interactive.target = self; interactive.state = companion?.interactiveCompanionEnabled == true ? .on : .off
+        petMenu.addItem(interactive)
+        let petRoot = NSMenuItem(title: L10n.text("桌面灵宠"), action: nil, keyEquivalent: "")
+        petRoot.submenu = petMenu; menu.addItem(petRoot)
+
         let settingsMenu = NSMenu(); settingsMenu.autoenablesItems = false; settingsMenu.minimumWidth = 240
+        let dashboardItem = NSMenuItem(title: L10n.text("打开全家桶总览"), action: #selector(openDashboardMenu), keyEquivalent: "")
+        dashboardItem.target = self; dashboardItem.isEnabled = !temporarilyHidden && !visibleTargets.isEmpty
+        settingsMenu.addItem(dashboardItem)
+        settingsMenu.addItem(.separator())
         appendDisplayModeItems(to: settingsMenu)
         if displayMode == .sidebar {
             let collapse = NSMenuItem(title: L10n.text("闲置时自动收起"), action: #selector(toggleSidebarCollapse), keyEquivalent: "")
             collapse.target = self; collapse.state = sidebar?.autoCollapse == true ? .on : .off
             settingsMenu.addItem(collapse)
-            let activities = NSMenuItem(title: L10n.text("小伙伴日常动作"), action: #selector(toggleCompanionActivities), keyEquivalent: "")
-            activities.target = self; activities.state = sidebar?.companionActivitiesEnabled == true ? .on : .off
-            settingsMenu.addItem(activities)
-            let interactive = NSMenuItem(title: L10n.text("活泼互动模式"), action: #selector(toggleInteractiveCompanion), keyEquivalent: "")
-            interactive.target = self; interactive.state = sidebar?.interactiveCompanionEnabled == true ? .on : .off
-            settingsMenu.addItem(interactive)
-            let roamMenu = NSMenu(); roamMenu.autoenablesItems = false; roamMenu.minimumWidth = 170
-            for mode in CompanionRoamMode.allCases {
-                let item = NSMenuItem(title: mode.title, action: #selector(selectCompanionRoamMode(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = mode.rawValue
-                item.state = sidebar?.roamMode == mode ? .on : .off
-                roamMenu.addItem(item)
-            }
-            let roamItem = NSMenuItem(title: L10n.text("漫游方式"), action: nil, keyEquivalent: "")
-            roamItem.submenu = roamMenu; settingsMenu.addItem(roamItem)
-            let playMenu = NSMenu(); playMenu.autoenablesItems = false; playMenu.minimumWidth = 180
-            let canPlay = sidebar?.canPlayCompanion == true
-            func addPlayAction(_ key: String, action: Selector, enabled: Bool = canPlay) {
-                let item = NSMenuItem(title: L10n.text(key), action: action, keyEquivalent: "")
-                item.target = self; item.isEnabled = enabled; playMenu.addItem(item)
-            }
-            addPlayAction("扔个星光球", action: #selector(throwCompanionOrb))
-            addPlayAction("喂颗星星零食", action: #selector(dropCompanionTreat))
-            addPlayAction("过来玩", action: #selector(recallCompanion))
-            playMenu.addItem(.separator())
-            addPlayAction("爬边偷看", action: #selector(climbCompanion))
-            addPlayAction("躲猫猫", action: #selector(peekCompanion))
-            addPlayAction("立刻打盹", action: #selector(napCompanion), enabled: sidebar?.panel.isVisible == true && sidebar?.appearance.isCharacter == true)
-            playMenu.addItem(.separator())
-            let stayPut = sidebar?.roamMode == .stayPut
-            addPlayAction(stayPut ? "恢复自由漫游" : "原地歇会儿", action: #selector(toggleCompanionStayPut), enabled: sidebar != nil)
-            let playItem = NSMenuItem(title: L10n.text("陪小伙伴玩"), action: nil, keyEquivalent: "")
-            playItem.submenu = playMenu; settingsMenu.addItem(playItem)
-            let appearanceMenu = NSMenu(); appearanceMenu.minimumWidth = 160
-            for style in SidebarAppearance.selectable {
-                let item = NSMenuItem(title: style.title, action: #selector(changeSidebarAppearance(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = style.rawValue
-                item.image = style.menuIcon
-                item.state = sidebar?.appearance == style ? .on : .off
-                appearanceMenu.addItem(item)
-            }
-            let appearanceItem = NSMenuItem(title: L10n.text("收起外观"), action: nil, keyEquivalent: "")
-            appearanceItem.submenu = appearanceMenu; settingsMenu.addItem(appearanceItem)
-            settingsMenu.addItem(.separator())
+        } else if displayMode == .menuBar {
+            let multi = NSMenuItem(title: L10n.text("多工具并排"), action: #selector(toggleMenuBarStyle), keyEquivalent: "")
+            multi.target = self; multi.state = menuBarStyle == .multi ? .on : .off
+            settingsMenu.addItem(multi)
+        } else if displayMode == .island {
+            let safeBelow = NSMenuItem(title: L10n.text("菜单栏下方安全悬浮"), action: #selector(toggleIslandPlacement), keyEquivalent: "")
+            safeBelow.target = self; safeBelow.state = islandPlacement == .belowMenuBar ? .on : .off
+            settingsMenu.addItem(safeBelow)
         }
+        if displayMode != .sidebar {
+            let rotation = NSMenuItem(title: L10n.text("自动轮换（每分钟）"), action: #selector(toggleAutomaticRotation), keyEquivalent: "")
+            rotation.target = self; rotation.state = automaticRotation ? .on : .off
+            settingsMenu.addItem(rotation)
+        }
+        settingsMenu.addItem(.separator())
         let loginState = demo || testMode ? LoginItemState.disabled : LaunchAtLogin.state
         let login = NSMenuItem(title: loginState.title, action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         login.target = self; login.state = loginState.checkmark
@@ -528,29 +610,133 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
     @objc func changeSidebarAppearance(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let style = SidebarAppearance(rawValue: raw) else { return }
+        setCompanionAppearance(style)
+    }
+    func setCompanionAppearance(_ style: SidebarAppearance) {
+        ensureCompanion().setAppearance(style)
         sidebar?.setAppearance(style)
     }
-    @objc func toggleSidebarCollapse() { sidebar?.toggleAutoCollapse() }
-    @objc func playCompanion(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let activity = CompanionActivity(rawValue: raw) else { return }
-        sidebar?.playCompanion(activity)
+    @objc func toggleDesktopCompanion() {
+        let host = ensureCompanion()
+        host.setEnabled(!host.enabled)
+        updateCompanion()
     }
-    @objc func toggleInteractiveCompanion() { sidebar?.toggleInteractiveCompanion() }
-    @objc func toggleCompanionActivities() { sidebar?.toggleCompanionActivities() }
-    func setCompanionRoamMode(_ mode: CompanionRoamMode) { sidebar?.setRoamMode(mode) }
+    @objc func toggleMenuBarStyle() { setMenuBarStyle(menuBarStyle == .multi ? .single : .multi) }
+    @objc func toggleIslandPlacement() { setIslandPlacement(islandPlacement == .belowMenuBar ? .notch : .belowMenuBar) }
+    @objc func openDashboardMenu() { toggleDashboardPanel() }
+    func setGlobalHotkey(enabled: Bool, preset: GlobalHotkeyPreset) {
+        globalHotkeyEnabled = enabled
+        globalHotkeyPreset = preset
+        globalHotkey.onTrigger = { [weak self] in self?.toggleDashboardPanel() }
+        globalHotkey.configure(enabled: enabled, preset: preset)
+        if !demo && !testMode {
+            let d = UserDefaults.standard
+            d.set(enabled, forKey: GlobalHotkeyPreset.enabledPreferenceKey)
+            d.set(preset.rawValue, forKey: GlobalHotkeyPreset.presetPreferenceKey)
+        }
+    }
+    @objc func toggleSidebarCollapse() { sidebar?.toggleAutoCollapse() }
+    @objc func toggleInteractiveCompanion() { companion?.toggleInteractiveCompanion() }
+    @objc func toggleCompanionActivities() { companion?.toggleCompanionActivities() }
+    func setCompanionRoamMode(_ mode: CompanionRoamMode) { companion?.setRoamMode(mode) }
     @objc func selectCompanionRoamMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = CompanionRoamMode(rawValue: raw) else { return }
-        sidebar?.setRoamMode(mode)
+        companion?.setRoamMode(mode)
     }
-    @objc func throwCompanionOrb() { sidebar?.throwToy(.orb) }
-    @objc func dropCompanionTreat() { sidebar?.throwToy(.treat) }
-    @objc func recallCompanion() { sidebar?.triggerRecall() }
-    @objc func climbCompanion() { sidebar?.triggerClimbAndPeek() }
-    @objc func peekCompanion() { sidebar?.triggerEdgePeek() }
-    @objc func napCompanion() { sidebar?.triggerNapNow() }
+    @objc func throwCompanionOrb() { companion?.throwToy(.orb) }
+    @objc func dropCompanionTreat() { companion?.throwToy(.treat) }
+    @objc func recallCompanion() { companion?.triggerRecall() }
+    @objc func climbCompanion() { companion?.triggerClimbAndPeek() }
+    @objc func peekCompanion() { companion?.triggerEdgePeek() }
+    @objc func napCompanion() { companion?.triggerNapNow() }
     @objc func toggleCompanionStayPut() {
-        guard let bar = sidebar else { return }
-        bar.setRoamMode(bar.roamMode == .stayPut ? .edgeRoam : .stayPut)
+        guard let host = companion else { return }
+        host.setRoamMode(host.roamMode == .stayPut ? .edgeRoam : .stayPut)
+    }
+
+    func makePreferenceBackupPayload() -> PreferenceBackupPayload {
+        PreferenceBackupPayload(
+            displayMode: displayMode.rawValue,
+            islandPlacement: islandPlacement.rawValue,
+            menuBarStyle: menuBarStyle.rawValue,
+            sidebarAutoCollapse: sidebar?.autoCollapse ?? true,
+            companionEnabled: companion?.enabled ?? false,
+            companionAppearance: (companion?.appearance ?? .kitsune).rawValue,
+            companionRoamMode: (companion?.roamMode ?? .edgeRoam).rawValue,
+            companionActivitiesEnabled: companion?.companionActivitiesEnabled ?? true,
+            companionInteractiveEnabled: companion?.interactiveCompanionEnabled ?? true,
+            automaticRotation: automaticRotation,
+            globalHotkeyEnabled: globalHotkeyEnabled,
+            globalHotkeyPreset: globalHotkeyPreset.rawValue,
+            accountOrder: accountOrder,
+            accountAliases: accountAliases,
+            pinnedWindowIDs: focusPreferences.pinnedWindowIDs,
+            hiddenWindowIDs: focusPreferences.hiddenWindowIDs.mapValues { Array($0).sorted() },
+            language: AppLanguage.selection.rawValue
+        )
+    }
+
+    func applyPreferenceBackupPayload(_ payload: PreferenceBackupPayload) {
+        accountOrder = payload.accountOrder
+        accountAliases = payload.accountAliases
+        focusPreferences = QuotaFocusPreferences(
+            pinnedWindowIDs: payload.pinnedWindowIDs,
+            hiddenWindowIDs: payload.hiddenWindowIDs.mapValues(Set.init)
+        )
+        automaticRotation = payload.automaticRotation
+        if !demo && !testMode {
+            saveAccountPreferences()
+            saveProviderPreferences()
+            focusPreferences.save()
+        }
+        setIslandPlacement(IslandPlacement.restored(payload.islandPlacement, majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
+        setMenuBarStyle(MenuBarStyle.restored(payload.menuBarStyle))
+        let style = SidebarAppearance.restored(payload.companionAppearance)
+        setCompanionAppearance(style)
+        let host = ensureCompanion()
+        host.setRoamMode(CompanionRoamMode.restored(payload.companionRoamMode))
+        if host.companionActivitiesEnabled != payload.companionActivitiesEnabled { host.toggleCompanionActivities() }
+        if host.interactiveCompanionEnabled != payload.companionInteractiveEnabled { host.toggleInteractiveCompanion() }
+        host.setEnabled(payload.companionEnabled)
+        if let bar = sidebar, bar.autoCollapse != payload.sidebarAutoCollapse { bar.toggleAutoCollapse() }
+        setGlobalHotkey(enabled: payload.globalHotkeyEnabled, preset: GlobalHotkeyPreset.restored(payload.globalHotkeyPreset))
+        if let mode = DisplayMode(rawValue: payload.displayMode) { setDisplayMode(mode) }
+        if let lang = AppLanguage(rawValue: payload.language), !demo, !testMode {
+            AppLanguage.save(lang)
+            refreshLanguagePresentation()
+        }
+        discoverInstalled(); updateView()
+    }
+
+    func exportPreferencesBackup() -> String? {
+        guard !demo && !testMode else { return nil }
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [.json]
+        savePanel.nameFieldStringValue = "AetherNotchQuota-Preferences.json"
+        guard savePanel.runModal() == .OK, let url = savePanel.url else { return nil }
+        do {
+            let data = try makePreferenceBackupPayload().encodedJSON()
+            try data.write(to: url, options: .atomic)
+            return L10n.text("已导出偏好备份（不含凭据）")
+        } catch {
+            return L10n.text("导出失败")
+        }
+    }
+
+    func importPreferencesBackup() -> String? {
+        guard !demo && !testMode else { return nil }
+        let openPanel = NSOpenPanel()
+        openPanel.allowedContentTypes = [.json]
+        openPanel.canChooseDirectories = false
+        guard openPanel.runModal() == .OK, let url = openPanel.url else { return nil }
+        do {
+            let data = try Data(contentsOf: url)
+            let payload = try PreferenceBackupPayload.decode(from: data)
+            applyPreferenceBackupPayload(payload)
+            return L10n.text("已导入偏好设置")
+        } catch {
+            return L10n.text("备份格式无效")
+        }
     }
     func saveProviderPreferences() {
         guard !demo && !testMode else { return }
@@ -781,11 +967,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 if let content = settingsWindow?.contentView { capture("preferences-\(tab)", view: content) }
             }
             setDisplayMode(.sidebar)
+            ensureCompanion().setEnabled(true)
             settingsWindow?.contentView = NSHostingView(rootView: PreferencesView(app: self))
             await settle()
             if let content = settingsWindow?.contentView { capture("preferences-companion", view: content) }
             settingsWindow?.orderOut(nil)
             sidebar?.hide()
+            companion?.hide()
+
+            // v0.3.0 UI smoke checks: macOS 27 safe belowMenuBar pill, multi-tool menu bar, & unified dashboard
+            setDisplayMode(.island)
+            setIslandPlacement(.belowMenuBar); quotaView.expanded = true; resize(); await settle()
+            check(quotaView.floatingBelowMenuBar && panel.frame.maxY <= (screen?.visibleFrame.maxY ?? 900) - 3,
+                  "belowMenuBar placement avoids top menu bar and notch occlusion")
+            capture("island-below-menubar")
+            quotaView.expanded = false; resize(); setIslandPlacement(.notch)
+
+            setDisplayMode(.menuBar); setMenuBarStyle(.multi); await settle()
+            check(quotaStatusItem?.button?.image != nil && multiMenuSignature != nil, "multi-tool menu bar renders side-by-side readings")
+            showDashboard(); await settle()
+            check(dashboardPanel?.isVisible == true && overviewModel.recommendation.mostAmple != nil,
+                  "unified dashboard opens with smart recommendation banner")
+            if let dView = dashboardPanel?.contentView { capture("dashboard", view: dView) }
+            closeDashboard(); setMenuBarStyle(.single); setDisplayMode(.island)
             print("Compact: \(cameraWidth + (cameraWidth > 0 ? 94 : 100)) × \(topHeight)")
             fflush(stdout)
             exit(failures == 0 ? 0 : 1)

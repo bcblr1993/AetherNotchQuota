@@ -21,8 +21,8 @@ extension Provider {
         let scale = 16 / CGFloat(max(crop.width, crop.height))
         return NSImage(cgImage: crop, size: NSSize(width: CGFloat(crop.width) * scale, height: CGFloat(crop.height) * scale))
     }
-
 }
+
 enum QuotaTint {
     static func color(_ remaining: Double?) -> NSColor {
         guard let value = remaining else { return NSColor(white: 0.55, alpha: 1) }
@@ -31,12 +31,14 @@ enum QuotaTint {
         return NSColor(srgbRed: 1, green: 0.44, blue: 0.48, alpha: 1)
     }
 }
+
 struct DisplayState {
     var snapshot: Snapshot?
     var error: String?
     var loading = false
     var stale: Bool { snapshot != nil && (error != nil || Date().timeIntervalSince(snapshot!.fetchedAt) > 600) }
 }
+
 // Pure idle state: polling and background quota updates never count as interaction.
 struct IdleState {
     static let delay: TimeInterval = 15
@@ -48,20 +50,29 @@ struct IdleState {
         return false
     }
 }
+
 final class NotchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
+
 final class QuotaButton: NSButton {
     override func rightMouseDown(with event: NSEvent) { superview?.rightMouseDown(with: event) }
 }
+
 final class QuotaView: NSView {
     static let maxVisibleRows = 8
+    static let belowMenuBarCompactWidth: CGFloat = 108
+    static let belowMenuBarHeight: CGFloat = 30
+
     var provider: Provider = .codex
     var nextProviderTitle: String?
     var accountTitle: String?
     var accountImage: NSImage?
     var state = DisplayState()
+    var headlineRemaining: Double?
+    var hiddenWindowIDs: Set<String> = []
+    var floatingBelowMenuBar = false
     var topHeight: CGFloat = 32
     var cameraWidth: CGFloat = 0
     var expanded = false
@@ -76,6 +87,7 @@ final class QuotaView: NSView {
     private let iconButton = QuotaButton()
     private let quotaButton = QuotaButton()
     override var isFlipped: Bool { true }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -95,7 +107,9 @@ final class QuotaView: NSView {
         setAccessibilityElement(false)
         update()
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     func update() {
         updateButton.isHidden = updateVersion == nil
         updateButton.toolTip = updateVersion.map { L10n.format("新版本 {0} 可更新，点击下载安装", String(describing: $0)) }
@@ -109,17 +123,24 @@ final class QuotaView: NSView {
         layoutButtons()
         needsDisplay = true
     }
+
     private func layoutButtons() {
-        let compactWidth = cameraWidth > 0 ? cameraWidth + 94 : 100
-        let x = (bounds.width - compactWidth) / 2
-        iconButton.frame = NSRect(x: x + 5, y: (topHeight - 26) / 2, width: 26, height: 26)
-        updateButton.frame = NSRect(x: x + 32, y: (topHeight - 12) / 2, width: 12, height: 12)
-        quotaButton.frame = NSRect(x: bounds.width - x - 60, y: 0, width: 55, height: topHeight)
+        let compactWidth = floatingBelowMenuBar ? Self.belowMenuBarCompactWidth : (cameraWidth > 0 ? cameraWidth + 94 : 100)
+        let headerH = floatingBelowMenuBar ? Self.belowMenuBarHeight : topHeight
+        let x = floatingBelowMenuBar ? (expanded ? 8 : (bounds.width - compactWidth) / 2) : (bounds.width - compactWidth) / 2
+        iconButton.frame = NSRect(x: x + 5, y: (headerH - 26) / 2, width: 26, height: 26)
+        updateButton.frame = NSRect(x: x + 32, y: (headerH - 12) / 2, width: 12, height: 12)
+        let quotaRightInset = floatingBelowMenuBar ? (expanded ? bounds.width - 8 : bounds.width - x) : (bounds.width - x)
+        quotaButton.frame = NSRect(x: quotaRightInset - 60, y: 0, width: 55, height: headerH)
     }
+
+    var effectiveRemaining: Double? { headlineRemaining ?? state.snapshot?.remaining }
+
     var percentage: String {
-        guard let remaining = state.snapshot?.remaining else { return "—" }
+        guard let remaining = effectiveRemaining else { return "—" }
         return "\(Int(remaining.rounded()))%"
     }
+
     override func layout() { super.layout(); layoutButtons(); needsDisplay = true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -135,29 +156,45 @@ final class QuotaView: NSView {
     @objc private func showUpdate() { onUpdate?() }
     @objc private func nextProvider() { onActivity?(); onSwitch?() }
     @objc private func toggleDetails() { onActivity?(); onExpand?() }
+
     private func text(_ value: String, x: CGFloat, y: CGFloat, size: CGFloat = 11, color: NSColor = .white, weight: NSFont.Weight = .regular, width: CGFloat? = nil, align: NSTextAlignment = .left) {
         let style = NSMutableParagraphStyle(); style.alignment = align; style.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: style]
         (value as NSString).draw(in: NSRect(x: x, y: y, width: width ?? bounds.width - x - 16, height: size + 6), withAttributes: attrs)
     }
+
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(srgbRed: 0.025, green: 0.025, blue: 0.03, alpha: 1).setFill()
-        let path = NSBezierPath(roundedRect: bounds, xRadius: expanded ? 19 : 12, yRadius: expanded ? 19 : 12)
+        let headerH = floatingBelowMenuBar ? Self.belowMenuBarHeight : topHeight
+        let cornerRadius: CGFloat = floatingBelowMenuBar ? (expanded ? 18 : headerH * 0.5) : (expanded ? 19 : 12)
+        let bgColor = floatingBelowMenuBar
+            ? NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.96)
+            : NSColor(srgbRed: 0.025, green: 0.025, blue: 0.03, alpha: 1)
+        bgColor.setFill()
+        let path = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
         path.fill()
-        // Square top joins the physical notch; the actual camera remains empty.
-        NSRect(x: 0, y: 0, width: bounds.width, height: min(12, topHeight)).fill()
+        if !floatingBelowMenuBar {
+            // Square top joins the physical notch; the actual camera remains empty.
+            NSRect(x: 0, y: 0, width: bounds.width, height: min(12, topHeight)).fill()
+        } else {
+            NSColor(white: 1, alpha: 0.16).setStroke()
+            let stroke = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: max(1, cornerRadius - 0.5), yRadius: max(1, cornerRadius - 0.5))
+            stroke.lineWidth = 1.0
+            stroke.stroke()
+        }
         path.addClip() // Keep revealed rows inside the rounded bottom during resizing.
-        let tint = state.stale ? NSColor(white: 0.55, alpha: 1) : QuotaTint.color(state.snapshot?.remaining)
+        let tint = state.stale ? NSColor(white: 0.55, alpha: 1) : QuotaTint.color(effectiveRemaining)
         let button = quotaButton.frame
-        text(percentage, x: button.minX + 2, y: (topHeight - 17) / 2, size: 12, color: tint, weight: .medium, width: button.width - 7, align: .right)
+        text(percentage, x: button.minX + 2, y: (headerH - 17) / 2, size: 12, color: tint, weight: .medium, width: button.width - 7, align: .right)
         if state.loading || state.stale {
             (state.stale ? NSColor(white: 0.65, alpha: 1) : tint).setFill()
-            NSBezierPath(ovalIn: NSRect(x: button.minX + 3, y: topHeight / 2 - 1.5, width: 3, height: 3)).fill()
+            NSBezierPath(ovalIn: NSRect(x: button.minX + 3, y: headerH / 2 - 1.5, width: 3, height: 3)).fill()
         }
-        guard expanded || bounds.height > topHeight + 1 else { return }
+        guard expanded || bounds.height > headerH + 1 else { return }
         let muted = NSColor(white: 0.61, alpha: 1)
-        let rows = state.snapshot?.windows ?? []
-        var y = topHeight + 12
+        let allRows = state.snapshot?.windows ?? []
+        let filteredRows = allRows.filter { !hiddenWindowIDs.contains($0.id) }
+        let rows = filteredRows.isEmpty ? allRows : filteredRows
+        var y = headerH + 12
         text(accountTitle ?? (state.stale ? L10n.text("上次剩余额度") : L10n.text("剩余额度")), x: 17, y: y + 7, size: 11, color: muted, width: bounds.width - 125)
         text(percentage, x: bounds.width - 96, y: y, size: 24, color: tint, weight: .medium, width: 79, align: .right)
         y += 39
@@ -168,7 +205,8 @@ final class QuotaView: NSView {
             return
         }
         for row in rows.prefix(Self.maxVisibleRows) {
-            text(L10n.quotaLabel(row.label), x: 17, y: y, size: 10.5, color: NSColor(white: 0.84, alpha: 1), width: bounds.width - 77)
+            let paceSuffix = (!state.stale && state.error == nil) ? (QuotaPace.evaluate(window: row).map { " · \($0.title)" } ?? "") : ""
+            text(L10n.quotaLabel(row.label) + paceSuffix, x: 17, y: y, size: 10.5, color: NSColor(white: 0.84, alpha: 1), width: bounds.width - 77)
             let value = row.remaining.map { "\(Int($0.rounded()))%" } ?? "—"
             text(value, x: bounds.width - 61, y: y, size: 10.5, color: muted, width: 44, align: .right)
             y += 19
