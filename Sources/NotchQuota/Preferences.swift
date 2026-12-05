@@ -94,13 +94,16 @@ extension AppDelegate {
             }
             Toggle(L10n.text("自动轮换（每分钟）"), isOn: Binding(get: { app.automaticRotation }, set: { _ in change { app.toggleAutomaticRotation() } })).disabled(app.displayMode == .sidebar)
             if app.displayMode == .sidebar {
-                Picker(L10n.text("收起外观"), selection: Binding(get: { app.sidebar?.appearance ?? .ghost }, set: { style in change { app.sidebar?.setAppearance(style) } })) {
+                Picker(L10n.text("收起外观"), selection: Binding(get: { app.sidebar?.appearance ?? .kitsune }, set: { style in change { app.sidebar?.setAppearance(style) } })) {
                     ForEach(SidebarAppearance.selectable, id: \.self) { Text($0.title).tag($0) }
+                }
+                Picker(L10n.text("漫游方式"), selection: Binding(get: { app.sidebar?.roamMode ?? .edgeRoam }, set: { mode in change { app.setCompanionRoamMode(mode) } })) {
+                    ForEach(CompanionRoamMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 Toggle(L10n.text("小伙伴日常动作"), isOn: Binding(get: { app.sidebar?.companionActivitiesEnabled ?? true }, set: { _ in change { app.toggleCompanionActivities() } }))
                 Toggle(L10n.text("活泼互动模式"), isOn: Binding(get: { app.sidebar?.interactiveCompanionEnabled ?? true }, set: { _ in change { app.toggleInteractiveCompanion() } }))
                 Toggle(L10n.text("闲置时自动收起"), isOn: Binding(get: { app.sidebar?.autoCollapse ?? true }, set: { _ in change { app.toggleSidebarCollapse() } }))
-                Text(L10n.text("拖离屏幕边缘后，单击摸摸，双击查看额度。小龟慢慢探头、小狐轻轻蹭蹭、小幽灵害羞团团。"))
+                Text(L10n.text("单击连戳可逗跑，长按翻肚皮，拖动可拎起轻抛，⌥点击扔球，双击随时查看额度。"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Picker(L10n.text("语言"), selection: Binding(get: { AppLanguage.selection }, set: { language in

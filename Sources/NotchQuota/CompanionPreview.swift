@@ -1,79 +1,215 @@
 import AppKit
 import ImageIO
+import QuartzCore
 import UniformTypeIdentifiers
 
-/// Explicit QA entry point only. Renders the actual production layers, with demo
-/// characters and no credentials, preference writes, or additional network work.
+/// Explicit QA entry point (`--companion-preview`) rendering the actual v0.2.0
+/// `LivingCompanionStage` + single-atlas textures for all 4 selectable living spirits.
+/// No credentials, preference writes, or network requests are performed.
 @MainActor enum CompanionPreview {
+    private struct ShowcaseBeat {
+        let clip: LivingCompanionClipID
+        let label: String
+        let facing: LivingHorizontalFacing
+        let wallSide: Int
+        let scruffPinned: Bool
+        let frames: Int
+    }
+
     static func run() async {
         guard let directory = ProcessInfo.processInfo.environment["NOTCHQUOTA_SMOKE_DIR"] else { exit(1) }
-        let closeup = CommandLine.arguments.contains("--puppet-closeup")
         let interactive = CommandLine.arguments.contains("--companion-interactions")
         let showcase = CommandLine.arguments.contains("--companion-showcase")
-        let styles: [SidebarAppearance] = closeup ? [.turtle, .fox] : SidebarAppearance.selectable
-        let size = CGSize(width: 720, height: closeup ? 420 : 360)
-        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false; panel.level = .floating
-        let view = NSView(frame: CGRect(origin: .zero, size: size)); view.wantsLayer = true
+        let styles = SidebarAppearance.selectable
+        let compactPair = styles.count <= 2
+        let size = CGSize(width: compactPair ? 720 : 960, height: compactPair ? 410 : 390)
+
+        let panel = NSPanel(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        let view = NSView(frame: CGRect(origin: .zero, size: size))
+        view.wantsLayer = true
         guard let root = view.layer else { exit(1) }
         root.backgroundColor = NSColor(srgbRed: 0.96, green: 0.95, blue: 0.98, alpha: 1).cgColor
-        panel.contentView = view; panel.center(); panel.orderFrontRegardless()
-        func label(_ text: String, frame: CGRect, size: CGFloat, color: NSColor) -> CATextLayer {
-            let label = CATextLayer(); label.string = text; label.font = NSFont.systemFont(ofSize: size, weight: .medium)
-            label.fontSize = size; label.foregroundColor = color.cgColor; label.alignmentMode = .center
-            label.contentsScale = 2; label.frame = frame; return label
+        panel.contentView = view
+        panel.center()
+        panel.orderFrontRegardless()
+
+        func makeLabel(_ text: String, frame: CGRect, size: CGFloat, weight: NSFont.Weight = .medium, color: NSColor) -> CATextLayer {
+            let layer = CATextLayer()
+            layer.string = text
+            layer.font = NSFont.systemFont(ofSize: size, weight: weight)
+            layer.fontSize = size
+            layer.foregroundColor = color.cgColor
+            layer.alignmentMode = .center
+            layer.contentsScale = 2
+            layer.frame = frame
+            return layer
         }
-        let ink = NSColor(srgbRed: 0.24, green: 0.22, blue: 0.30, alpha: 1)
-        root.addSublayer(label(closeup ? "抹茶小龟与枫糖小狐 · 细腻肢体与道具动作" : (interactive ? "软萌绘本 · 探头、蹭蹭、害羞团团" : "绘本小伙伴 · 抹茶小龟、枫糖小狐与小幽灵的一天"), frame: CGRect(x: 0, y: size.height - 42, width: 720, height: 28), size: 20, color: ink))
-        root.addSublayer(label(closeup ? "真实关节与形变 · 缩壳伸展、尾巴卷绕与星星糖果冻律动" : (interactive ? "靠近打招呼 · 单击摸摸 · 拖动提起与落地" : "精选三位性格各异的小伙伴 · 原生手绘绘本风格 · 零安装包体积膨胀"), frame: CGRect(x: 0, y: size.height - 64, width: 720, height: 20), size: 12, color: .gray))
-        var emblems: [SidebarEmblem] = [], captions: [CATextLayer] = []
+
+        let ink = NSColor(srgbRed: 0.22, green: 0.20, blue: 0.29, alpha: 1)
+        let titleText = interactive
+            ? "活物桌宠 v0.2.0 · 交互与物理反馈"
+            : (compactPair ? "活物桌宠 v0.2.0 · 双高定原创主角" : "活物桌宠 v0.2.0 · 原创活物主角")
+        let namesText = styles.map(\.title).joined(separator: " · ")
+        root.addSublayer(makeLabel(
+            titleText,
+            frame: CGRect(x: 0, y: size.height - 42, width: size.width, height: 28),
+            size: 20, weight: .semibold, color: ink
+        ))
+        root.addSublayer(makeLabel(
+            "\(namesText)  |  24 帧单纹理 GPU 切帧 · 静息 0 唤醒",
+            frame: CGRect(x: 0, y: size.height - 64, width: size.width, height: 20),
+            size: 12, color: .gray
+        ))
+
+        var stages: [LivingCompanionStage] = []
+        var captions: [CATextLayer] = []
+        var loadedCount = 0
+
+        let cardW: CGFloat = compactPair ? 324 : 216
+        let cardH: CGFloat = compactPair ? 304 : 286
+        let gap: CGFloat = compactPair ? 24 : 18
+        let stageDim: CGFloat = compactPair ? 176 : 148
+        let spriteDim: CGFloat = compactPair ? 132 : 112
+        let startX = (size.width - (CGFloat(styles.count) * cardW + CGFloat(max(0, styles.count - 1)) * gap)) * 0.5
+
         for (index, style) in styles.enumerated() {
-            let x = closeup ? CGFloat(index) * 350 + 15 : CGFloat(index) * 234 + 15
-            let y: CGFloat = 15
-            let w: CGFloat = closeup ? 340 : 222, h: CGFloat = closeup ? 330 : 265
-            let card = CALayer(); card.frame = CGRect(x: x, y: y, width: w, height: h)
-            card.backgroundColor = NSColor.white.cgColor; card.cornerRadius = 20; root.addSublayer(card)
-            card.addSublayer(label(closeup ? (index == 0 ? "抹茶小龟 · 慢嚼嫩叶与缩壳" : "枫糖小狐 · 蓬松大尾巴与扑枫叶") : style.title, frame: CGRect(x: 0, y: h - 32, width: w, height: 22), size: 14, color: ink))
-            let emblem = SidebarEmblem(); emblem.configure(style); emblem.face(right: true, docked: false, peeking: false)
-            emblem.position = CGPoint(x: w / 2, y: closeup ? 145 : 124)
-            emblem.transform = CATransform3DMakeScale(closeup ? 2.5 : 1.7, closeup ? 2.5 : 1.7, 1)
-            card.addSublayer(emblem); emblems.append(emblem)
-            let caption = label("", frame: CGRect(x: 6, y: 14, width: w - 12, height: 24), size: closeup ? 12 : 11, color: ink)
-            card.addSublayer(caption); captions.append(caption)
+            let x = startX + CGFloat(index) * (cardW + gap)
+            let card = CALayer()
+            card.frame = CGRect(x: x, y: 20, width: cardW, height: cardH)
+            card.backgroundColor = NSColor.white.cgColor
+            card.cornerRadius = 22
+            card.borderWidth = 1.0
+            card.borderColor = style.accent.withAlphaComponent(0.28).cgColor
+            root.addSublayer(card)
+
+            card.addSublayer(makeLabel(
+                style.title,
+                frame: CGRect(x: 8, y: cardH - 38, width: cardW - 16, height: 24),
+                size: compactPair ? 16 : 15, weight: .semibold, color: ink
+            ))
+
+            // Load directly for multi-card QA grid without retaining in shared capacity-1 runtime cache
+            let atlas = try? LivingCompanionAtlas.load(spirit: style)
+            if atlas != nil { loadedCount += 1 }
+
+            let stage = LivingCompanionStage(
+                spirit: style,
+                atlas: atlas,
+                stageSize: CGSize(width: stageDim, height: stageDim),
+                spriteSize: spriteDim
+            )
+            stage.position = CGPoint(x: cardW * 0.5, y: compactPair ? 150 : 138)
+            card.addSublayer(stage)
+            stages.append(stage)
+
+            let caption = makeLabel("", frame: CGRect(x: 8, y: 18, width: cardW - 16, height: 24), size: compactPair ? 13 : 12, color: ink)
+            card.addSublayer(caption)
+            captions.append(caption)
         }
-        let url = URL(fileURLWithPath: directory).appendingPathComponent(closeup ? "panda-articulated.gif" : (interactive ? "companion-interactions.gif" : (showcase ? "companion-showcase.gif" : "companion-daily-life.gif")))
-        let activities: [CompanionActivity] = closeup ? [.drink] : (interactive ? [.pet, .play, .land] : (showcase ? [.music, .play] : CompanionActivity.allCases))
-        let totalFrames = closeup ? 70 : activities.reduce(0) { $0 + Int($1.duration * 20) }
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, totalFrames, nil) else { exit(1) }
+
+        let beats: [ShowcaseBeat] = interactive ? [
+            ShowcaseBeat(clip: .walk, label: "沿底边迈步", facing: .left, wallSide: 0, scruffPinned: false, frames: 20),
+            ShowcaseBeat(clip: .sprint, label: "冲刺追球", facing: .right, wallSide: 0, scruffPinned: false, frames: 20),
+            ShowcaseBeat(clip: .tauntBlepp, label: "4戳逃跑吐舌", facing: .left, wallSide: 0, scruffPinned: false, frames: 18),
+            ShowcaseBeat(clip: .bellyPurr, label: "长按翻肚皮", facing: .left, wallSide: 0, scruffPinned: false, frames: 20),
+            ShowcaseBeat(clip: .dangleKick, label: "拎后颈乱蹬", facing: .left, wallSide: 0, scruffPinned: true, frames: 20),
+            ShowcaseBeat(clip: .edgePeek, label: "抓边探头躲猫猫", facing: .left, wallSide: 1, scruffPinned: false, frames: 18),
+            ShowcaseBeat(clip: .curledSleep, label: "蜷睡归零 Timer:0", facing: .left, wallSide: 0, scruffPinned: false, frames: 16)
+        ] : [
+            ShowcaseBeat(clip: .walk, label: "漫步行走", facing: .left, wallSide: 0, scruffPinned: false, frames: 20),
+            ShowcaseBeat(clip: .sprint, label: "满血冲刺", facing: .right, wallSide: 0, scruffPinned: false, frames: 20),
+            ShowcaseBeat(clip: .pounce, label: "飞扑玩耍", facing: .left, wallSide: 0, scruffPinned: false, frames: 16),
+            ShowcaseBeat(clip: .climb, label: "沿边攀爬", facing: .left, wallSide: 1, scruffPinned: false, frames: 18),
+            ShowcaseBeat(clip: .edgePeek, label: "探头躲猫猫", facing: .left, wallSide: 1, scruffPinned: false, frames: 18),
+            ShowcaseBeat(clip: .bellyPurr, label: "翻肚皮呼噜", facing: .left, wallSide: 0, scruffPinned: false, frames: 18),
+            ShowcaseBeat(clip: .splatFlop, label: "0% 桌底躺平", facing: .left, wallSide: 0, scruffPinned: false, frames: 16),
+            ShowcaseBeat(clip: .curledSleep, label: "蜷睡静息", facing: .left, wallSide: 0, scruffPinned: false, frames: 16)
+        ]
+
+        let fileName = interactive
+            ? "companion-interactions.gif"
+            : (showcase ? "companion-showcase.gif" : "companion-daily-life.gif")
+        let outURL = URL(fileURLWithPath: directory).appendingPathComponent(fileName)
+        let totalFrames = beats.reduce(0) { $0 + $1.frames }
+        guard let destination = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.gif.identifier as CFString, totalFrames, nil) else {
+            exit(1)
+        }
         CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-        for activity in activities {
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            for (index, emblem) in emblems.enumerated() {
-                let current: CompanionActivity = closeup && index == 1 ? .music : activity
-                captions[index].string = current.title + " · " + current.caption(for: emblem.appearance)
-            }
-            CATransaction.commit(); CATransaction.flush()
-            for frame in 0..<(closeup ? 70 : Int(activity.duration * 20)) {
-                for (index, emblem) in emblems.enumerated() {
-                    let current: CompanionActivity = closeup && index == 1 ? .music : activity
-                    let progress = Double(frame) / Double((closeup ? 70 : Int(activity.duration * 20)) - 1)
-                    emblem.sublayers?.compactMap { $0 as? SoftCompanion }.first?.renderPose(current, progress: progress)
+
+        let dt = 1.0 / 20.0
+        for (beatIdx, beat) in beats.enumerated() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for caption in captions { caption.string = beat.label }
+            CATransaction.commit()
+            CATransaction.flush()
+
+            for frame in 0..<beat.frames {
+                let elapsed = Double(frame) * dt
+                let phase = Double(frame) / Double(max(1, beat.frames - 1))
+                for stage in stages {
+                    var state = LivingSpriteRenderState(
+                        clip: beat.clip,
+                        clipElapsed: elapsed,
+                        facing: beat.facing,
+                        squashY: beat.clip == .pounce ? (1.0 + sin(phase * .pi) * 0.14) : 1.0,
+                        skewX: beat.clip == .sprint ? (beat.facing == .right ? 0.11 : -0.11) : 0,
+                        rotZ: 0,
+                        airRotZ: beat.scruffPinned ? sin(phase * .pi * 2) * 0.24 : 0,
+                        scruffPinned: beat.scruffPinned,
+                        wallSide: beat.wallSide,
+                        heightAboveFloor: beat.clip == .pounce ? sin(phase * .pi) * 32.0 : 0,
+                        localOffsetX: 0,
+                        localOffsetY: 0,
+                        particles: beat.clip == .bellyPurr ? [
+                            LivingMicroFXParticle(kind: .heart, x: -22, y: 34 + phase * 12, scale: 0.95, age: elapsed, lifetime: 1.0),
+                            LivingMicroFXParticle(kind: .sparkle, x: 22, y: 36 + phase * 10, scale: 0.9, age: elapsed, lifetime: 1.0)
+                        ] : []
+                    )
+                    if beat.clip == .edgePeek {
+                        state.localOffsetX = (1.0 - sin(phase * .pi)) * 14.0
+                    }
+                    stage.apply(state)
                 }
                 CATransaction.flush()
+
                 autoreleasepool {
-                    guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-                    root.render(in: context)
-                    guard let image = context.makeImage() else { return }
-                    CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.05]] as CFDictionary)
-                    if (closeup ? [0, 8, 16, 30, 48, 65].contains(frame) : [0.24, 0.45, 0.64, 0.82].map { Int(activity.duration * 20 * $0) }.contains(frame)), let png = CGImageDestinationCreateWithURL(URL(fileURLWithPath: directory).appendingPathComponent(closeup ? "panda-joints-\(frame).png" : "daily-" + activity.rawValue + "-\(frame).png") as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                        CGImageDestinationAddImage(png, image, nil); CGImageDestinationFinalize(png)
+                    guard let ctx = CGContext(
+                        data: nil,
+                        width: Int(size.width),
+                        height: Int(size.height),
+                        bitsPerComponent: 8,
+                        bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    ) else { return }
+                    root.render(in: ctx)
+                    guard let image = ctx.makeImage() else { return }
+                    CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: dt]] as CFDictionary)
+                    if frame == beat.frames / 2 {
+                        let pngURL = URL(fileURLWithPath: directory).appendingPathComponent("living-\(beatIdx)-\(beat.clip.rawValue).png")
+                        if let pngDest = CGImageDestinationCreateWithURL(pngURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                            CGImageDestinationAddImage(pngDest, image, nil)
+                            CGImageDestinationFinalize(pngDest)
+                        }
                     }
                 }
             }
         }
+
         let success = CGImageDestinationFinalize(destination)
-        emblems.forEach { $0.stopMotion() }; panel.orderOut(nil)
-        print("COMPANION PREVIEW: \(success ? "PASS" : "FAIL")"); fflush(stdout)
+        stages.forEach { $0.detachTextures() }
+        LivingCompanionAtlas.clearCache()
+        panel.orderOut(nil)
+        print("COMPANION PREVIEW: \(success ? "PASS" : "FAIL") (atlases=\(loadedCount)/\(styles.count))")
+        fflush(stdout)
         exit(success ? 0 : 1)
     }
 }

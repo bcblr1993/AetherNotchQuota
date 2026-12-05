@@ -19,6 +19,14 @@ done
 for CHARACTER in panda bunny fox turtle ghost cloud bear cat penguin; do
   [ -f "$RESOURCE_ROOT/storybook-$CHARACTER.png" ]
 done
+for SPIRIT in kitsune astralKitty; do
+  [ -s "$RESOURCE_ROOT/spirit-$SPIRIT-atlas.heic" ]
+  [ -s "$RESOURCE_ROOT/spirit-$SPIRIT-atlas.json" ]
+  [ -s "$RESOURCE_ROOT/spirit-$SPIRIT.png" ]
+done
+for TOY in orb treat; do
+  [ -s "$RESOURCE_ROOT/toy-$TOY.png" ]
+done
 [ -f "$APP/Contents/Resources/Sparkle-LICENSE" ]
 /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist" >/dev/null
 /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist" >/dev/null

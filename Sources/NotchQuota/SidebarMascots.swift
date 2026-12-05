@@ -2,20 +2,42 @@ import AppKit
 import ImageIO
 import QuartzCore
 
-/// Production storybook illustrations, decoded once at the largest size the UI needs.
-/// The cache is shared by the floating pet, reminder cameo and menu thumbnails.
+/// Lightweight cached spirit portraits (≤ 256×256) shared by menu thumbnails,
+/// ThoughtReminder cameos, and portrait fallback when an atlas is not loaded.
 enum SidebarMascotArtwork {
     static let maximumPixelSize = 256
+
     private static let images: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.countLimit = SidebarAppearance.selectable.count
         cache.totalCostLimit = SidebarAppearance.selectable.count * maximumPixelSize * maximumPixelSize * 4
         return cache
     }()
+
+    private static let menuIconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = SidebarAppearance.selectable.count
+        return cache
+    }()
+
+    private static func legacyFallbackIconName(for spirit: SidebarAppearance) -> String {
+        switch spirit.resolvedLivingSpirit {
+        case .kitsune: return "storybook-fox"
+        case .cloudDragon: return "storybook-cloud"
+        case .astralKitty: return "storybook-cat"
+        case .luminaSprite: return "storybook-ghost"
+        default: return "storybook-fox"
+        }
+    }
+
     static func image(for style: SidebarAppearance) -> CGImage? {
-        let key = style.rawValue as NSString
-        if let image = images.object(forKey: key) { return image }
-        guard let url = ResourceLocator.icon("storybook-" + style.rawValue),
+        let spirit = style.resolvedLivingSpirit
+        let key = spirit.spiritResourceID as NSString
+        if let cached = images.object(forKey: key) { return cached }
+
+        let url = ResourceLocator.spiritPortrait(spirit.spiritResourceID)
+            ?? ResourceLocator.icon(legacyFallbackIconName(for: spirit))
+        guard let url,
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -26,13 +48,22 @@ enum SidebarMascotArtwork {
         images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
         return image
     }
+
+    static func clearCache() {
+        images.removeAllObjects()
+        menuIconCache.removeAllObjects()
+    }
+
     static func make(style: SidebarAppearance) -> CALayer {
-        let scene = CALayer(); scene.bounds = CGRect(x: 0, y: 0, width: 36, height: 36)
+        let scene = CALayer()
+        scene.bounds = CGRect(x: 0, y: 0, width: 36, height: 36)
         scene.contents = image(for: style)
         scene.contentsGravity = .resizeAspect
-        scene.minificationFilter = .trilinear; scene.magnificationFilter = .linear
+        scene.minificationFilter = .trilinear
+        scene.magnificationFilter = .linear
         return scene
     }
+
     static func star(at center: CGPoint, radius: CGFloat, color: NSColor, in scene: CALayer) {
         let path = CGMutablePath()
         for index in 0..<8 {
@@ -42,19 +73,24 @@ enum SidebarMascotArtwork {
             if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         path.closeSubpath()
-        let layer = CAShapeLayer(); layer.path = path; layer.fillColor = color.cgColor; scene.addSublayer(layer)
+        let layer = CAShapeLayer()
+        layer.path = path
+        layer.fillColor = color.cgColor
+        scene.addSublayer(layer)
+    }
+
+    fileprivate static func cachedMenuIcon(for style: SidebarAppearance) -> NSImage? {
+        let spirit = style.resolvedLivingSpirit
+        let key = spirit.spiritResourceID as NSString
+        if let existing = menuIconCache.object(forKey: key) { return existing }
+        guard let cg = image(for: spirit) else { return nil }
+        let icon = NSImage(cgImage: cg, size: NSSize(width: 24, height: 24))
+        menuIconCache.setObject(icon, forKey: key)
+        return icon
     }
 }
 
 extension SidebarAppearance {
-    /// Cache tiny raster thumbnails, not live character scenes.
-    var menuIcon: NSImage? { Self.menuIcons[self] }
-    private static let menuIcons: [Self: NSImage] = {
-        var icons: [Self: NSImage] = [:]
-        for style in selectable {
-            guard let image = SidebarMascotArtwork.image(for: style) else { continue }
-            icons[style] = NSImage(cgImage: image, size: NSSize(width: 24, height: 24))
-        }
-        return icons
-    }()
+    /// Cached 24×24 menu thumbnail backed by the 256px portrait cache.
+    var menuIcon: NSImage? { SidebarMascotArtwork.cachedMenuIcon(for: self) }
 }

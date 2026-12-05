@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             powerObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshSuspended = false; self?.reconcileTemporaryHide(); self?.updateScreen(); self?.refreshAll(); self?.scheduleRotation() }
+                Task { @MainActor [weak self] in self?.refreshSuspended = false; self?.reconcileTemporaryHide(); self?.updateScreen(); self?.refreshAll(); self?.scheduleRotation(); self?.sidebar?.handleSystemWake() }
             })
         }
         powerObservers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -284,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         rotationTimer?.invalidate(); rotationTimer = nil
         guard displayMode != .sidebar, !temporarilyHidden, automaticRotation, installed.count > 1, !refreshSuspended else { return }
         rotationTimer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in if self?.testMode == false { self?.rotateAutomatically() } }
+            Task { @MainActor [weak self] in if self?.testMode == false || self?.animationTestMode == true { self?.rotateAutomatically() } }
         }
         rotationTimer?.tolerance = 1
         if let rotationTimer { RunLoop.main.add(rotationTimer, forMode: .common) }
@@ -462,13 +462,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             let interactive = NSMenuItem(title: L10n.text("活泼互动模式"), action: #selector(toggleInteractiveCompanion), keyEquivalent: "")
             interactive.target = self; interactive.state = sidebar?.interactiveCompanionEnabled == true ? .on : .off
             settingsMenu.addItem(interactive)
-            let playMenu = NSMenu(); playMenu.autoenablesItems = false
-            for activity in CompanionActivity.daily + [.pet, .greet] {
-                let item = NSMenuItem(title: activity.title, action: #selector(playCompanion(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = activity.rawValue
-                item.isEnabled = sidebar?.canPlayCompanion == true
-                playMenu.addItem(item)
+            let roamMenu = NSMenu(); roamMenu.autoenablesItems = false; roamMenu.minimumWidth = 170
+            for mode in CompanionRoamMode.allCases {
+                let item = NSMenuItem(title: mode.title, action: #selector(selectCompanionRoamMode(_:)), keyEquivalent: "")
+                item.target = self; item.representedObject = mode.rawValue
+                item.state = sidebar?.roamMode == mode ? .on : .off
+                roamMenu.addItem(item)
             }
+            let roamItem = NSMenuItem(title: L10n.text("漫游方式"), action: nil, keyEquivalent: "")
+            roamItem.submenu = roamMenu; settingsMenu.addItem(roamItem)
+            let playMenu = NSMenu(); playMenu.autoenablesItems = false; playMenu.minimumWidth = 180
+            let canPlay = sidebar?.canPlayCompanion == true
+            func addPlayAction(_ key: String, action: Selector, enabled: Bool = canPlay) {
+                let item = NSMenuItem(title: L10n.text(key), action: action, keyEquivalent: "")
+                item.target = self; item.isEnabled = enabled; playMenu.addItem(item)
+            }
+            addPlayAction("扔个星光球", action: #selector(throwCompanionOrb))
+            addPlayAction("喂颗星星零食", action: #selector(dropCompanionTreat))
+            addPlayAction("过来玩", action: #selector(recallCompanion))
+            playMenu.addItem(.separator())
+            addPlayAction("爬边偷看", action: #selector(climbCompanion))
+            addPlayAction("躲猫猫", action: #selector(peekCompanion))
+            addPlayAction("立刻打盹", action: #selector(napCompanion), enabled: sidebar?.panel.isVisible == true && sidebar?.appearance.isCharacter == true)
+            playMenu.addItem(.separator())
+            let stayPut = sidebar?.roamMode == .stayPut
+            addPlayAction(stayPut ? "恢复自由漫游" : "原地歇会儿", action: #selector(toggleCompanionStayPut), enabled: sidebar != nil)
             let playItem = NSMenuItem(title: L10n.text("陪小伙伴玩"), action: nil, keyEquivalent: "")
             playItem.submenu = playMenu; settingsMenu.addItem(playItem)
             let appearanceMenu = NSMenu(); appearanceMenu.minimumWidth = 160
@@ -519,6 +537,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
     @objc func toggleInteractiveCompanion() { sidebar?.toggleInteractiveCompanion() }
     @objc func toggleCompanionActivities() { sidebar?.toggleCompanionActivities() }
+    func setCompanionRoamMode(_ mode: CompanionRoamMode) { sidebar?.setRoamMode(mode) }
+    @objc func selectCompanionRoamMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = CompanionRoamMode(rawValue: raw) else { return }
+        sidebar?.setRoamMode(mode)
+    }
+    @objc func throwCompanionOrb() { sidebar?.throwToy(.orb) }
+    @objc func dropCompanionTreat() { sidebar?.throwToy(.treat) }
+    @objc func recallCompanion() { sidebar?.triggerRecall() }
+    @objc func climbCompanion() { sidebar?.triggerClimbAndPeek() }
+    @objc func peekCompanion() { sidebar?.triggerEdgePeek() }
+    @objc func napCompanion() { sidebar?.triggerNapNow() }
+    @objc func toggleCompanionStayPut() {
+        guard let bar = sidebar else { return }
+        bar.setRoamMode(bar.roamMode == .stayPut ? .edgeRoam : .stayPut)
+    }
     func saveProviderPreferences() {
         guard !demo && !testMode else { return }
         UserDefaults.standard.set(excludedProviders.map(\.rawValue).sorted(), forKey: "excludedProviders")
