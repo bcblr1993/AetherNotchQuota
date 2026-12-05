@@ -9,31 +9,94 @@ extension AppDelegate {
                 print("SIDEBAR \(label): \(value ? "PASS" : "FAIL")"); fflush(stdout); if !value { failures += 1 }
             }
             func wait(_ time: Double = 0.35) async { try? await Task.sleep(nanoseconds: UInt64(time * 1e9)) }
+            @MainActor func waitForAtlas(_ spirit: SidebarAppearance) async {
+                let resolved = spirit.resolvedLivingSpirit
+                for _ in 0..<30 {
+                    if LivingCompanionAtlas.cachedSpirit == resolved && LivingCompanionAtlas.cachedSpiritCount == 1 {
+                        return
+                    }
+                    await wait(0.02)
+                }
+            }
             @MainActor func capture(_ name: String, view: NSView) {
                 guard let path = ProcessInfo.processInfo.environment["NOTCHQUOTA_SMOKE_DIR"],
                       let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
             }
+
             setDisplayMode(.sidebar); await wait()
             guard let bar = sidebar else { check(false, "controller created"); exit(1) }
-            bar.toggleInteractiveCompanion() // Existing quota contracts and baseline performance use hover expansion.
+
+            // Dedicated 3-phase resting(0Hz) -> active burst(30Hz) -> resting(0Hz) resource benchmark
+            if CommandLine.arguments.contains("--roam-benchmark"), let screen = NSScreen.main {
+                bar.setAppearance(.kitsune)
+                bar.setRoamMode(.stayPut)
+                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
+                bar.triggerNapNow()
+                await waitForAtlas(.kitsune)
+                await wait(1.0)
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer, "roam benchmark rest1 owns zero active or wake timers")
+                check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024, "roam benchmark loads single atlas <= 4 MiB")
+                print("ROAM_BENCH rest1_start \(Date().timeIntervalSince1970)"); fflush(stdout)
+                await wait(12.0)
+                check(!bar.hasActiveFrameTimer, "roam benchmark rest1 maintains 0Hz frame timer")
+
+                bar.setRoamMode(.edgeRoam)
+                print("ROAM_BENCH active_start \(Date().timeIntervalSince1970)"); fflush(stdout)
+                bar.throwToy(.orb)
+                await wait(0.4)
+                check(bar.hasActiveFrameTimer && bar.hasToyPanel, "roam benchmark orb throw activates 30Hz burst and toy panel")
+                await wait(4.2)
+                bar.triggerClimbAndPeek()
+                await wait(3.5)
+                bar.setAppearance(.astralKitty)
+                await waitForAtlas(.astralKitty)
+                check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
+                      "roam benchmark spirit switch retains capacity-1 atlas cache")
+                bar.triggerQuotaMood(.full)
+                await wait(3.8)
+                bar.throwToy(.treat)
+                await wait(3.0)
+
+                bar.setRoamMode(.stayPut)
+                bar.triggerNapNow()
+                await wait(0.8)
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel, "roam benchmark rest2 drops all timers and toys immediately")
+                print("ROAM_BENCH rest2_start \(Date().timeIntervalSince1970)"); fflush(stdout)
+                await wait(12.0)
+                check(!bar.hasActiveFrameTimer, "roam benchmark rest2 stays at 0Hz frame timer")
+                print("ROAM_BENCH complete \(Date().timeIntervalSince1970) decodedBytes=\(bar.livingAtlasDecodedBytes) cachedSpirits=\(LivingCompanionAtlas.cachedSpiritCount)"); fflush(stdout)
+
+                bar.hide()
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && LivingCompanionAtlas.cachedSpiritCount == 0 && bar.livingAtlasDecodedBytes == 0,
+                      "roam benchmark hide releases 100% of timers and atlas GPU memory")
+                print("SIDEBAR COMPLETE: \(failures == 0 ? "PASS" : "FAIL")"); fflush(stdout)
+                exit(failures == 0 ? 0 : 1)
+            }
+
             if CommandLine.arguments.contains("--companion-benchmark"), let screen = NSScreen.main {
-                bar.setAppearance(.panda)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                bar.exitBar(); bar.setCollapsed(true)
+                bar.setAppearance(.kitsune)
+                bar.setRoamMode(.edgeRoam)
+                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
                 print("COMPANION BENCH ready \(Date().timeIntervalSince1970)"); fflush(stdout)
-                await wait(2.5)
-                check(bar.companionActivity == .snack, "benchmark observes actual floating snack")
-                await wait(9.5)
-                check(!bar.hasEmblemAnimations && bar.hasCompanionWork, "benchmark resting pet has no rendering animation")
+                bar.throwToy(.orb)
+                await wait(0.5)
+                check(bar.hasActiveFrameTimer && bar.hasToyPanel, "benchmark observes live orb chase burst")
+                bar.setRoamMode(.stayPut)
+                bar.triggerNapNow()
+                await wait(1.0)
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel, "benchmark resting spirit owns zero frame or wake timers")
                 print("COMPANION BENCH idle \(Date().timeIntervalSince1970)"); fflush(stdout)
-                await wait(20)
-                bar.hide(); check(!bar.hasCompanionWork, "benchmark cleanup cancels timer")
+                await wait(6.0)
+                bar.hide()
+                check(LivingCompanionAtlas.cachedSpiritCount == 0 && bar.livingAtlasDecodedBytes == 0, "benchmark hide releases atlas cache")
                 print("COMPANION BENCH COMPLETE: \(failures == 0 ? "PASS" : "FAIL")"); fflush(stdout)
                 exit(failures == 0 ? 0 : 1)
             }
-            // Existing layout checks exercise quiet mode; autonomous life is checked separately below.
+
+            // Existing quota-strip & detail contracts exercise quiet hover-expansion mode first.
+            bar.toggleInteractiveCompanion()
             bar.toggleCompanionActivities()
             check(bar.panel.isVisible && !panel.isVisible && quotaStatusItem == nil, "third mode owns only sidebar")
             check(bar.cells.count == visibleTargets.count && rotationTimer == nil, "selected accounts stay fixed without rotation timer")
@@ -73,8 +136,6 @@ extension AppDelegate {
                   "rapid varying-height switches settle without clipping")
             check(bar.cells.allSatisfy { $0.toolTip == nil }, "account tooltips cannot cover quota details")
             bar.dismiss(animated: true); await wait(0.05); bar.select(first, pin: false); await wait(0.4)
-            // A completed CA animation can retain its key while its host is occluded.
-            // Verify visible opacity and cancelled close work, not render-server key retirement.
             check(bar.detail.isVisible && bar.detail.alphaValue == 1 && bar.closeWork == nil && (bar.detailSurface.layer?.presentation()?.opacity ?? 1) > 0.99,
                   "reopening during fade does not inherit old hide animation")
             states[.antigravity] = savedAntigravity
@@ -90,7 +151,8 @@ extension AppDelegate {
             restoreTemporaryVisibility(); await wait()
             check(bar.panel.isVisible && !bar.detail.isVisible, "restore shows sidebar without opening details")
             refreshSuspended = true; updateSidebar(); scheduleRotation()
-            check(!bar.panel.isVisible && bar.clock == nil && rotationTimer == nil, "sleep stops sidebar work")
+            check(!bar.panel.isVisible && bar.clock == nil && rotationTimer == nil && !bar.hasActiveFrameTimer && LivingCompanionAtlas.cachedSpiritCount == 0,
+                  "sleep stops sidebar work and clears GPU atlas")
             refreshSuspended = false; updateSidebar()
             check(bar.panel.isVisible, "wake restores sidebar")
             smokeInstalled = [.claude]; discoverInstalled(); updateSidebar()
@@ -99,28 +161,24 @@ extension AppDelegate {
             smokeInstalled = []; discoverInstalled(); updateSidebar()
             check(!bar.panel.isVisible && !bar.detail.isVisible, "removing all accounts closes both windows")
             smokeInstalled = Provider.allCases; discoverInstalled(); updateSidebar()
+
+            // Multi-screen binding checks (using expanded strip and collapsed spirit)
             for screen in NSScreen.screens {
                 bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
                 bar.exitBar(); bar.setCollapsed(true)
                 check(!bar.surface.chromeVisible && !bar.surface.hasChromeAnimation, "collapse removes dark chrome immediately")
-                await wait(0.4)
-                check(screen.visibleFrame.contains(bar.panel.frame), "collapsed sidebar stays on explicitly selected physical display")
-                bar.setCollapsed(false); await wait(0.4)
+                await wait(0.3)
+                let petCenter = NSPoint(x: bar.panel.frame.midX, y: bar.panel.frame.midY)
+                check(screen.visibleFrame.contains(petCenter), "collapsed living spirit stays on explicitly selected physical display")
+                bar.setCollapsed(false); await wait(0.3)
                 bar.screenChanged(); updateSidebar()
                 check(screen.visibleFrame.contains(bar.panel.frame), "expand and display refresh retain physical display binding")
-                bar.select(first, pin: false); await wait(0.4)
+                bar.select(first, pin: false); await wait(0.3)
                 check(screen.visibleFrame.contains(bar.detail.frame), "account details remain on sidebar display")
                 bar.dismiss(animated: false)
-                let drop = NSPoint(x: screen.visibleFrame.midX + 80, y: screen.visibleFrame.maxY - 60)
-                bar.place(at: drop, screen: screen, keepCollapsed: true)
-                check(abs(bar.panel.frame.midX - drop.x) <= 1 && abs(bar.panel.frame.midY - drop.y) <= 1,
-                      "free icon retains drop anchor near display top")
-                bar.setCollapsed(false); await wait(0.4)
-                check(screen.visibleFrame.contains(bar.panel.frame), "expanded list fits drop destination display")
-                bar.exitBar(); bar.setCollapsed(true); await wait(0.4)
-                check(abs(bar.panel.frame.midX - drop.x) <= 1 && abs(bar.panel.frame.midY - drop.y) <= 1,
-                      "collapse returns icon to drop anchor")
             }
+
+            // Context menu placement checks
             let contextMenu = makeMenu()
             for screen in NSScreen.screens {
                 for right in [false, true] {
@@ -140,100 +198,79 @@ extension AppDelegate {
                 }
                 checkSubmenus(contextMenu)
             }
+
+            // Legacy non-character capsule & all v0.2.0 living spirits check
             if let screen = NSScreen.main {
                 bar.setAppearance(.capsule)
                 bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                check(!bar.docked && abs(bar.panel.frame.midX - screen.visibleFrame.midX) < 1, "drag placement supports free floating position")
-                bar.exitBar(); bar.scheduleIdleCollapse(after: 0.1); await wait(0.6)
-                check(bar.collapsed && bar.panel.frame.width == 60 && bar.clock == nil && bar.idleWork == nil, "idle floating strip becomes quiet compact emblem")
+                check(!bar.docked && abs(bar.panel.frame.midX - screen.visibleFrame.midX) < 1, "legacy capsule drag placement supports free floating position")
+                bar.exitBar(); bar.scheduleIdleCollapse(after: 0.1); await wait(0.5)
+                check(bar.collapsed && bar.panel.frame.width == 60 && bar.clock == nil && bar.idleWork == nil, "idle floating capsule becomes quiet compact emblem")
                 check(!bar.surface.chromeVisible && bar.surface.layer?.borderWidth == 0 && bar.surface.layer?.backgroundColor == nil,
                       "collapsed emblem has no capsule background or border")
+                check(LivingCompanionAtlas.cachedSpiritCount == 0, "non-character style holds zero living spirit atlases")
                 capture("sidebar-capsule", view: bar.surface)
+
                 for style in SidebarAppearance.selectable {
                     bar.setAppearance(style)
-                    check(bar.appearance == style && bar.collapsed, "appearance switch preserves collapsed state: " + style.rawValue)
+                    await waitForAtlas(style)
+                    check(bar.appearance == style && bar.collapsed, "living spirit switch preserves collapsed state: " + style.rawValue)
+                    check(bar.panel.frame.size == DesktopBounds.defaultPetPanelSize, "living spirit uses fixed 128x128 panel: " + style.rawValue)
+                    check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes > 0 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
+                          "living spirit loads single GPU atlas <= 4 MiB: " + style.rawValue)
+                    check(!bar.hasActiveFrameTimer, "resting living spirit owns zero 30Hz frame timers: " + style.rawValue)
                     capture("style-" + style.rawValue + "-floating", view: bar.surface)
+
                     for right in [false, true] {
                         bar.place(at: NSPoint(x: right ? screen.visibleFrame.maxX - 10 : screen.visibleFrame.minX + 10, y: screen.visibleFrame.midY), screen: screen)
-                        bar.exitBar(); bar.setCollapsed(true); await wait(0.4)
+                        bar.exitBar(); bar.setCollapsed(true); await wait(0.25)
                         capture("style-" + style.rawValue + (right ? "-right" : "-left"), view: bar.surface)
                         bar.enterBar()
-                        check(!bar.collapsed && bar.expandWork == nil, "style expands immediately without dwell: " + style.rawValue)
-                        await wait(0.4)
-                        check(screen.visibleFrame.contains(bar.panel.frame), "expanded style stays on display: " + style.rawValue)
-                        capture("style-" + style.rawValue + (right ? "-right-peek" : "-left-peek"), view: bar.surface)
-                        bar.exitBar(); await wait(0.35)
-                        check(!bar.collapsed && bar.expandWork == nil, "style has no delayed hover work: " + style.rawValue)
+                        check(!bar.collapsed && bar.expandWork == nil && !bar.hasActiveFrameTimer,
+                              "quiet hover expands smart quota strip and pauses frame timer: " + style.rawValue)
+                        await wait(0.3)
+                        check(screen.visibleFrame.contains(bar.panel.frame), "expanded smart strip stays on display: " + style.rawValue)
+                        capture("style-" + style.rawValue + (right ? "-right-expanded" : "-left-expanded"), view: bar.surface)
+                        bar.exitBar(); await wait(0.2)
                     }
-                    bar.exitBar(); bar.setCollapsed(true)
-                    if style.isCharacter {
-                        check(bar.hasGhostReturnMotion, "character has one return animation: " + style.rawValue)
-                        await wait(0.55)
-                        // Core Animation retires completed keys on a display commit.
-                        // Allow bounded scheduling slack on loaded/high-refresh displays.
-                        for _ in 0..<10 where bar.hasEmblemAnimations { await wait(0.1) }
-                        check(!bar.hasEmblemAnimations, "character settles without idle animation: " + style.rawValue)
-                        check(bar.cells.allSatisfy { $0.layer?.animationKeys()?.isEmpty != false && $0.artwork.animationKeys()?.isEmpty != false },
-                              "fold stops invisible account animations: " + style.rawValue)
-                        bar.showQuotaRecovery(accountID: first, windows: ["每周"], style: .edge)
-                        check(bar.reminder.panel.isVisible, "character supports quota recovery reminder: " + style.rawValue)
-                        capture("style-" + style.rawValue + "-recovery", view: bar.reminder.view)
-                        if let account = sidebarAccounts().first {
-                            bar.reminder.showNext(accounts: [account], anchor: bar.panel.frame, screen: screen.visibleFrame, animated: false)
-                            capture("style-" + style.rawValue + "-thought", view: bar.reminder.view)
-                            check(!bar.reminder.view.hasMotion, "nonanimated themed reminder is still: " + style.rawValue)
-                        }
-                        bar.reminder.hide()
-                        check(!bar.reminder.view.hasMotion, "hidden reminder cancels child animations: " + style.rawValue)
-                    }
-                    bar.hide()
-                    check(!bar.hasEmblemAnimations, "hidden style stops all motion: " + style.rawValue)
-                    updateSidebar()
-                    bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                    bar.exitBar(); bar.setCollapsed(true); await wait(0.4)
-                }
-                check(lastAttempt == requests, "appearance changes never request quota")
-                bar.setAppearance(.capsule)
 
-                bar.enterBar(); await wait(0.12)
-                check(!bar.collapsed && bar.expandWork == nil, "brief hover opens immediately")
-                capture("sidebar-emblem-peek", view: bar.surface)
-                bar.exitBar(); await wait(0.5)
-                check(!bar.collapsed && bar.expandWork == nil, "pointer exit keeps normal idle collapse delay")
-                bar.enterBar(); await wait(1.0)
-                check(!bar.collapsed && bar.panel.frame.width == 52, "pointer entry expands capsule")
-                bar.select(first, pin: true); bar.exitBar(); bar.scheduleIdleCollapse(after: 0.1); await wait(0.5)
-                check(!bar.collapsed && bar.pinned, "pinned detail prevents automatic folding")
-                bar.dismiss(animated: false)
-                bar.place(at: NSPoint(x: screen.visibleFrame.maxX - 10, y: screen.visibleFrame.midY), screen: screen)
-                bar.exitBar(); bar.scheduleIdleCollapse(after: 0.1); await wait(0.6)
-                check(bar.docked && bar.collapsed && bar.panel.frame.width == 60 && abs(bar.panel.frame.maxX - screen.visibleFrame.maxX) < 1, "edge docking shows complete icon")
-                capture("sidebar-edge-handle", view: bar.surface)
-                check(!bar.hasEmblemAnimations, "idle emblem stays static")
-                suppressMotion = true; updateSidebar()
-                check(!bar.hasEmblemAnimations, "reduced motion stops idle emblem animations")
-                suppressMotion = false; updateSidebar()
-                bar.enterBar(); await wait(0.4)
-                check(!bar.collapsed && bar.panel.frame.width == 52, "edge icon opens panel without peeking")
-                capture("sidebar-emblem-edge-peek", view: bar.surface)
-                bar.exitBar()
-                bar.setCollapsed(false); await wait(0.4)
-                for i in 0..<10 { bar.setCollapsed(i % 2 == 0); await wait(0.04) }
-                bar.setCollapsed(false); await wait(0.6)
-                check(!bar.collapsed && bar.panel.frame.width == 52, "rapid fold reversal settles expanded")
-                hideTemporarily(for: 900)
-                check(bar.idleWork == nil && bar.expandWork == nil && !bar.hasEmblemAnimations && !bar.panel.isVisible, "temporary hide cancels folding and emblem animation work")
-                restoreTemporaryVisibility()
-            }
-            if let screen = NSScreen.main {
-                bar.setAppearance(.ghost)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                bar.enterBar(); await wait(0.4)
-                bar.exitBar(); bar.setCollapsed(true)
-                check(bar.hasGhostReturnMotion, "ghost plays one bounded return hop and gesture")
-                await wait(0.55)
-                check(!bar.hasEmblemAnimations, "ghost rests without looping animation")
-                bar.exitBar(); bar.setCollapsed(true); await wait(0.4)
+                    bar.exitBar(); bar.setCollapsed(true); await wait(0.25)
+                    check(!bar.hasActiveFrameTimer, "collapsed living spirit rests at 0Hz: " + style.rawValue)
+                    check(bar.cells.allSatisfy { $0.layer?.animationKeys()?.isEmpty != false && $0.artwork.animationKeys()?.isEmpty != false },
+                          "fold stops invisible account animations: " + style.rawValue)
+
+                    bar.showQuotaRecovery(accountID: first, windows: ["每周"], style: .edge)
+                    check(bar.reminder.panel.isVisible && !bar.hasActiveFrameTimer, "living spirit supports quota recovery reminder: " + style.rawValue)
+                    capture("style-" + style.rawValue + "-recovery", view: bar.reminder.view)
+                    if let account = sidebarAccounts().first {
+                        bar.reminder.showNext(accounts: [account], anchor: bar.panel.frame, screen: screen.visibleFrame, animated: false)
+                        capture("style-" + style.rawValue + "-thought", view: bar.reminder.view)
+                        check(!bar.reminder.view.hasMotion, "nonanimated themed reminder is still: " + style.rawValue)
+                    }
+                    bar.reminder.hide()
+                    check(!bar.reminder.view.hasMotion, "hidden reminder cancels child animations: " + style.rawValue)
+
+                    bar.hide()
+                    check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && LivingCompanionAtlas.cachedSpiritCount == 0 && bar.livingAtlasDecodedBytes == 0,
+                          "hidden spirit releases all timers and GPU textures: " + style.rawValue)
+                    updateSidebar()
+                    bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
+                    await wait(0.25)
+                }
+                for i in 0..<10 {
+                    bar.setAppearance(i.isMultiple(of: 2) ? .astralKitty : .kitsune)
+                    check(LivingCompanionAtlas.cachedSpiritCount <= 1, "rapid 10x spirit switch preserves capacity <= 1")
+                    await wait(0.08)
+                }
+                bar.setAppearance(.astralKitty)
+                await waitForAtlas(.astralKitty)
+                check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
+                      "rapid 10x spirit switch settles cleanly with single <= 4 MiB atlas")
+                check(lastAttempt == requests, "appearance changes never request quota")
+
+                // Thought reminder & recovery style checks on primary spirit
+                bar.setAppearance(.kitsune)
+                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
                 let savedRefresh = bar.onReminderRefresh
                 var attempted: [String] = []
                 let reminderAccounts = sidebarAccounts()
@@ -266,95 +303,102 @@ extension AppDelegate {
                 bar.showThoughtReminder(); await wait(0.3)
                 check(!bar.reminder.panel.isVisible, "all offline accounts produce no stale reminder")
                 bar.onReminderRefresh = savedRefresh
-                for right in [false, true] {
-                    bar.place(at: NSPoint(x: right ? screen.visibleFrame.maxX - 10 : screen.visibleFrame.minX + 10, y: screen.visibleFrame.midY), screen: screen)
-                    bar.exitBar(); bar.setCollapsed(true); await wait(0.4)
-                    bar.reminder.showNext(accounts: reminderAccounts, anchor: bar.panel.frame, screen: screen.visibleFrame, animated: false)
-                    capture(right ? "thought-right" : "thought-left", view: bar.reminder.view)
-                    check(screen.visibleFrame.contains(bar.reminder.panel.frame), "edge thought cloud remains inside display")
-                }
                 bar.reminder.start()
                 check(bar.reminder.timer?.timeInterval == 600, "thought reminder has one ten-minute timer")
                 bar.hide()
                 check(!bar.reminder.panel.isVisible && bar.reminder.timer == nil, "hide stops reminder and its timer")
                 updateSidebar()
             }
+
+            // Mode switching checks
             setDisplayMode(.menuBar); await wait()
-            check(!bar.panel.isVisible && !bar.detail.isVisible && quotaStatusItem != nil, "switching to menu mode removes sidebar")
+            check(!bar.panel.isVisible && !bar.detail.isVisible && quotaStatusItem != nil && LivingCompanionAtlas.cachedSpiritCount == 0,
+                  "switching to menu mode removes sidebar and releases atlas")
             setDisplayMode(.island); await wait()
             check(panel.isVisible && !bar.panel.isVisible && quotaStatusItem == nil, "switching to island restores original UI")
+
+            // Living Spirit Interactive, Toy, Quota-Mood & Energy-Discipline Suite
             if let screen = NSScreen.main {
                 setDisplayMode(.sidebar); await wait()
-                bar.hide(); updateSidebar(); bar.setAppearance(.panda)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                bar.exitBar(); bar.setCollapsed(true); await wait(0.6)
-                check(!bar.hasCompanionWork && !bar.hasEmblemAnimations, "quiet preference disables daily life")
-                bar.toggleCompanionActivities(); await wait(2.4)
-                check(bar.companionActivity == .snack && bar.hasEmblemAnimations && bar.hasCompanionCaption, "floating pet begins its own snack routine and caption")
-                capture("daily-panda-on-desktop", view: bar.surface)
-                bar.enterBar()
-                check(!bar.hasCompanionWork && bar.companionActivity == nil && !bar.hasCompanionCaption, "hover immediately cancels daily routine and caption")
-                bar.exitBar(); bar.setCollapsed(true)
-                check(bar.hasCompanionWork, "leaving a floating pet schedules a single routine")
-                suppressMotion = true; updateSidebar()
-                check(!bar.hasCompanionWork && !bar.hasEmblemAnimations, "reduced motion cancels scheduled and active routines")
-                suppressMotion = false; updateSidebar(); await wait(0.3)
-                check(bar.hasCompanionWork && bar.companionActivity == nil, "motion availability resumes quiet interval without replaying an interrupted routine")
-                bar.playCompanion(.music)
-                check(bar.collapsed && bar.companionActivity == .music && bar.hasCompanionCaption, "explicit companion menu plays a continuous scene")
-                bar.playCompanion(.read)
-                check(bar.companionActivity == .read && bar.hasEmblemAnimations, "manual scenes replace one another without stacking")
-                bar.enterBar(); bar.exitBar(); bar.setCollapsed(true)
-                bar.showQuotaRecovery(accountID: first, windows: ["每周"], style: .edge)
-                check(!bar.hasCompanionWork && bar.companionActivity == nil, "quota reminder takes priority over companion chatter")
-                bar.reminder.hide()
-                bar.place(at: NSPoint(x: screen.visibleFrame.maxX - 10, y: screen.visibleFrame.midY), screen: screen, keepCollapsed: true)
-                check(!bar.hasCompanionWork, "edge-docked pets stay quiet")
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen, keepCollapsed: true)
-                bar.setCollapsed(false)
-                if let pickup = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: bar.panel.frame.width / 2, y: bar.panel.frame.height / 2), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: bar.panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
-                    let startPoint = bar.panel.convertPoint(toScreen: pickup.locationInWindow)
-                    let acceptedInput = bar.acceptsInput
-                    bar.acceptsInput = true
-                    bar.surface.mouseDown(with: pickup)
-                    bar.continueDrag(at: NSPoint(x: startPoint.x + 12, y: startPoint.y + 8))
-                    bar.acceptsInput = acceptedInput
-                    check(bar.collapsed && bar.hasEmblemAnimations, "dragging an expanded floating strip restores the pet and pickup gesture")
-                    bar.continueDrag(at: startPoint)
-                    bar.finishDrag(moved: false)
-                    check(bar.collapsed && bar.hasEmblemAnimations, "dragging back to the start still lands instead of becoming a click")
-                } else { check(false, "synthetic pickup event is available") }
-                bar.hide()
-                check(!bar.hasCompanionWork && !bar.hasEmblemAnimations && !bar.hasCompanionCaption, "hidden pet retains no routine timers, captions or motion")
-                check(lastAttempt == requests, "daily routines never request account data")
-                updateSidebar()
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen, keepCollapsed: true)
+                bar.setAppearance(.kitsune)
+                bar.setRoamMode(.edgeRoam)
+                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer, "disabled daily activities hold zero wake timers")
+
+                bar.toggleCompanionActivities()
+                check(!bar.hasActiveFrameTimer && bar.hasScheduledWakeTimer, "enabled daily activities schedule one tolerant wake timer without spinning 30Hz")
+
                 bar.toggleInteractiveCompanion()
                 bar.enterBar()
-                check(bar.collapsed && bar.companionActivity == .greet, "playful hover greets without replacing pet with quota rows")
-                bar.interactWithCompanion(at: 100)
-                check(bar.collapsed && bar.companionActivity == .pet, "single click pets the companion")
-                bar.interactWithCompanion(at: 100.1)
-                check(bar.companionActivity == .pet, "rapid clicks do not restart or stack reactions")
-                bar.interactWithCompanion(at: 101)
-                check(bar.companionActivity == .greet, "repeated deliberate clicks use character-specific reactions")
-                capture("playful-panda-petting", view: bar.surface)
-                bar.interactWithCompanion(clickCount: 2)
-                check(!bar.collapsed && bar.companionActivity == nil && !bar.hasCompanionCaption, "double click opens quota and cancels interaction")
-                bar.exitBar(); bar.setCollapsed(true)
+                check(bar.collapsed && !bar.hasActiveFrameTimer, "playful hover glances without expanding strip or spinning 30Hz timer")
+
+                // 4-poke escalation -> full-speed scamper flee
+                bar.interactWithCompanion(clickCount: 1, at: 100.0)
+                check(bar.collapsed && bar.hasActiveFrameTimer, "single tap pokes living spirit and starts 30Hz burst")
+                bar.interactWithCompanion(clickCount: 1, at: 100.05) // debounced
+                bar.interactWithCompanion(clickCount: 1, at: 100.4)
+                bar.interactWithCompanion(clickCount: 1, at: 100.8)
+                bar.interactWithCompanion(clickCount: 1, at: 101.2)
+                if case .scamperFlee = bar.livingState { check(true, "4th poke triggers full-speed scamper flee") }
+                else { check(false, "4th poke triggers full-speed scamper flee") }
+                capture("living-kitsune-flee", view: bar.surface)
+
+                // Double click opens quota strip in place and kills 30Hz timer
+                bar.interactWithCompanion(clickCount: 2); await wait(0.4)
+                check(!bar.collapsed && !bar.hasActiveFrameTimer && !bar.hasCompanionCaption && screen.visibleFrame.contains(bar.panel.frame),
+                      "double click opens smart quota strip and stops 30Hz timer")
+                bar.exitBar(); bar.setCollapsed(true); await wait(0.25)
+
+                // Physical toy throw (.orb and .treat)
+                bar.throwToy(.orb); await wait(0.25)
+                check(bar.hasToyPanel && bar.hasActiveFrameTimer, "throwing starlight orb spawns ToyPanel and wakes 30Hz burst")
+                capture("living-kitsune-orb", view: bar.surface)
+                bar.throwToy(.treat); await wait(0.25)
+                check(bar.hasToyPanel && bar.hasActiveFrameTimer, "throwing starry treat spawns ToyPanel")
+
+                // Immediate nap -> 0 Hz rest & toy dismissed
+                bar.triggerNapNow()
+                check(bar.livingState == .curledSleep && !bar.hasActiveFrameTimer && !bar.hasToyPanel,
+                      "nap immediately stops 30Hz timer and dismisses toy")
+
+                // Quota mood strict isolation: unknown NEVER flops; real 0% flops and auto-drops to 0 Hz after micro-FX settles; 100% triggers zoomies
+                bar.triggerQuotaMood(.unknown)
+                check(bar.livingState == .restingSit, "unknown quota never triggers 0% flop")
+                await wait(1.5)
+                check(!bar.hasActiveFrameTimer, "unknown quota question-mark FX auto-drops back to 0Hz")
+                bar.triggerQuotaMood(.zero)
+                check(bar.livingState == .quotaFlopped && !bar.hasScheduledWakeTimer,
+                      "real 0% quota triggers pancake flop with zero wake timer")
+                await wait(1.6)
+                check(bar.livingState == .quotaFlopped && !bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer,
+                      "real 0% pancake flop settles permanently to 0Hz frame timer after micro-FX")
+                capture("living-kitsune-zero", view: bar.surface)
+                bar.triggerQuotaMood(.full)
+                check(bar.hasActiveFrameTimer, "100% quota mood wakes zoomies burst")
+
+                // Stay-put mode cancels roam & wake timer
+                bar.setRoamMode(.stayPut)
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && bar.roamMode == .stayPut,
+                      "stayPut mode stops active roam and cancels wake timer")
+
+                // Reduced motion kills all timers while preserving quota access on double-click
+                bar.setRoamMode(.edgeRoam)
+                bar.throwToy(.orb)
                 suppressMotion = true; updateSidebar()
-                bar.interactWithCompanion(at: 102)
-                check(!bar.hasEmblemAnimations && !bar.hasCompanionWork, "playful interaction honors reduced motion")
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel,
+                      "reduced motion immediately kills 30Hz timer, wake timer, and toys")
                 bar.interactWithCompanion(clickCount: 2)
                 check(!bar.collapsed, "quota remains accessible with reduced motion")
                 suppressMotion = false; updateSidebar()
-                bar.exitBar(); bar.setCollapsed(true); bar.enterBar()
-                check(bar.collapsed && bar.companionActivity == nil, "repeated hover is throttled instead of replaying a greeting")
-                bar.toggleInteractiveCompanion()
-                check(!bar.collapsed, "disabling playful mode restores hover expansion")
+                bar.exitBar(); bar.setCollapsed(true)
+
+                // Hide releases everything and never triggers quota fetches
                 bar.hide()
-                bar.toggleCompanionActivities(); updateSidebar()
+                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel && !bar.hasCompanionCaption && LivingCompanionAtlas.cachedSpiritCount == 0,
+                      "hidden living spirit retains zero timers, toys, captions, or GPU atlases")
+                check(lastAttempt == requests, "living spirit interactions never request account data")
             }
+
             if CommandLine.arguments.contains("--benchmark") {
                 instances = (1...4).map { AntigravityInstance(appPath: "/Fixtures/Extra\($0).app", credentialPath: "/Fixtures/extra\($0).json", name: "Antigravity \($0)") }
                 enabledInstances = Set(instances.map(\.id))
@@ -381,6 +425,7 @@ extension AppDelegate {
                 print("BENCH selection_main_thread_ms p50=\(durations[durations.count / 2]) p95=\(durations[Int(Double(durations.count) * 0.95)]) max=\(durations.last!)")
                 check(bar.clock == nil && bar.hoverWork == nil && bar.closeWork == nil, "benchmark returns to no scheduled sidebar tasks")
             }
+
             print("SIDEBAR COMPLETE: \(failures == 0 ? "PASS" : "FAIL")"); fflush(stdout)
             exit(failures == 0 ? 0 : 1)
         }

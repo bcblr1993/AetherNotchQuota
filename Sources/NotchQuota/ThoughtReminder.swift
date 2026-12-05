@@ -66,9 +66,9 @@ final class ThoughtView: NSView {
     private let card = CALayer()
     private var dots: [CALayer] = []
     private var tracking: NSTrackingArea?
-    var companion: SidebarAppearance = .ghost
+    var companion: SidebarAppearance = .kitsune
     var acceptsInput = true
-    var enter: (() -> Void)?, leave: (() -> Void)?
+    var enter: (() -> Void)?, leave: (() -> Void)?, click: (() -> Void)?
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true
         layer?.addSublayer(card)
@@ -85,8 +85,10 @@ final class ThoughtView: NSView {
         tracking = NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self)
         addTrackingArea(tracking!)
     }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { if acceptsInput { enter?() } }
     override func mouseExited(with event: NSEvent) { if acceptsInput { leave?() } }
+    override func mouseDown(with event: NSEvent) { if acceptsInput { click?() } }
     func configure(account: OverviewAccount, anchor: NSRect, windowFrame: NSRect, animated: Bool) {
         configureCard(account: account, announcement: nil, anchor: anchor, windowFrame: windowFrame, animated: animated)
     }
@@ -178,6 +180,35 @@ final class ThoughtView: NSView {
             let mark = CAShapeLayer(); mark.path = path; mark.fillColor = color.cgColor; scene.addSublayer(mark)
         }
         switch companion {
+        case .kitsune:
+            SidebarMascotArtwork.star(at: CGPoint(x: 190, y: 77), radius: 7.5, color: color, in: scene)
+            SidebarMascotArtwork.star(at: CGPoint(x: 236, y: 80), radius: 5.0, color: color, in: scene)
+            for (x, y, r) in [(CGFloat(208), CGFloat(70), CGFloat(2.2)), (222, 86, 1.8), (242, 69, 2.0)] {
+                shape(CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2), transform: nil))
+            }
+        case .cloudDragon:
+            for x: CGFloat in [186, 194, 202] { shape(CGPath(ellipseIn: CGRect(x: x, y: x == 194 ? 74 : 70, width: 16, height: 13), transform: nil)) }
+            for (x, y, r) in [(CGFloat(232), CGFloat(82), CGFloat(6.0)), (242, 72, 3.8)] {
+                let ring = CAShapeLayer()
+                ring.path = CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2), transform: nil)
+                ring.fillColor = nil; ring.strokeColor = color.cgColor; ring.lineWidth = 1.6
+                scene.addSublayer(ring)
+            }
+        case .astralKitty:
+            let moon = CGMutablePath()
+            moon.addArc(center: CGPoint(x: 194, y: 78), radius: 8.5, startAngle: 0.45, endAngle: 5.15, clockwise: false)
+            moon.addArc(center: CGPoint(x: 198, y: 80), radius: 6.8, startAngle: 4.95, endAngle: 0.72, clockwise: true)
+            moon.closeSubpath(); shape(moon)
+            shape(CGPath(ellipseIn: CGRect(x: 222, y: 70, width: 13, height: 9.5), transform: nil))
+            for x: CGFloat in [221, 228, 235] { shape(CGPath(ellipseIn: CGRect(x: x, y: 81, width: 4.5, height: 5.5), transform: nil)) }
+        case .luminaSprite:
+            let line = CGMutablePath()
+            let pts = [CGPoint(x: 186, y: 72), CGPoint(x: 200, y: 83), CGPoint(x: 218, y: 75), CGPoint(x: 236, y: 82)]
+            line.addLines(between: pts)
+            let wire = CAShapeLayer(); wire.path = line; wire.fillColor = nil; wire.strokeColor = color.cgColor; wire.lineWidth = 1.2
+            scene.addSublayer(wire)
+            for p in pts { shape(CGPath(ellipseIn: CGRect(x: p.x - 2.3, y: p.y - 2.3, width: 4.6, height: 4.6), transform: nil)) }
+            SidebarMascotArtwork.star(at: CGPoint(x: 236, y: 82), radius: 6.5, color: color, in: scene)
         case .panda, .bunny:
             // Bamboo leaves / long rabbit-ear petals.
             for (x, y) in [(CGFloat(190), CGFloat(77)), (234, 72)] {
@@ -222,10 +253,14 @@ final class ThoughtView: NSView {
         card.addSublayer(scene)
     }
     private func animateEntry(above: Bool, celebratory: Bool) {
-        let floating = companion == .ghost || companion == .cloud
+        let floating = [.ghost, .cloud, .luminaSprite, .cloudDragon].contains(companion)
         let gentle = companion == .turtle
         let duration: Double
         switch companion {
+        case .kitsune: duration = 0.34
+        case .cloudDragon: duration = 0.42
+        case .astralKitty: duration = 0.32
+        case .luminaSprite: duration = 0.44
         case .panda: duration = 0.38
         case .bunny: duration = 0.36
         case .fox: duration = 0.34
@@ -249,7 +284,7 @@ final class ThoughtView: NSView {
         let pop = CAKeyframeAnimation(keyPath: "transform.scale")
         pop.values = [floating || gentle ? 0.97 : 0.91, floating || gentle ? 1 : 1.015, 1]; pop.keyTimes = rise.keyTimes
         var animations: [CAAnimation] = [fade, rise, pop]
-        if [.fox, .cat, .penguin].contains(companion) {
+        if [.fox, .cat, .penguin, .kitsune, .astralKitty].contains(companion) {
             let sway = CAKeyframeAnimation(keyPath: "transform.rotation.z")
             sway.values = [companion == .penguin ? -0.025 : 0.018, -0.006, 0]; sway.keyTimes = rise.keyTimes
             animations.append(sway)
@@ -282,8 +317,10 @@ final class ThoughtView: NSView {
     private var generation = 0
     private var animatedPresentation = false
     private var cycle = ReminderCycle()
+    private var currentAccountID: String?
     var tick: (() -> Void)?
     var didDismiss: (() -> Void)?
+    var onClickAccount: ((String) -> Void)?
     init() {
         panel = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false
@@ -296,6 +333,11 @@ final class ThoughtView: NSView {
             self.view.layer?.removeAnimation(forKey: "exit")
         }
         view.leave = { [weak self] in self?.dismiss(after: 0.3) }
+        view.click = { [weak self] in
+            guard let self, let id = self.currentAccountID else { return }
+            self.hide()
+            self.onClickAccount?(id)
+        }
     }
     func start() {
         guard timer == nil else { return }
@@ -308,6 +350,7 @@ final class ThoughtView: NSView {
     func showNext(accounts: [OverviewAccount], anchor: NSRect, screen: NSRect, animated: Bool) {
         guard let id = cycle.next(in: accounts.map(\.id)), let account = accounts.first(where: { $0.id == id }) else { return }
         hide()
+        currentAccountID = account.id
         animatedPresentation = animated
         let frame = ThoughtLayout.frame(anchor: anchor, screen: screen)
         panel.setFrame(frame, display: false)
@@ -317,6 +360,7 @@ final class ThoughtView: NSView {
     func showRecovery(account: OverviewAccount, windows: [String], style: RecoveryStyle,
                       anchor: NSRect, screen: NSRect, animated: Bool) {
         hide()
+        currentAccountID = account.id
         animatedPresentation = animated
         let frame = ThoughtLayout.frame(anchor: anchor, screen: screen)
         panel.setFrame(frame, display: false)
@@ -326,7 +370,7 @@ final class ThoughtView: NSView {
         panel.alphaValue = 1; panel.orderFrontRegardless(); dismiss(after: 4)
     }
     func hide() {
-        generation += 1; dismissal?.cancel(); dismissal = nil
+        generation += 1; dismissal?.cancel(); dismissal = nil; currentAccountID = nil
         panel.orderOut(nil); panel.alphaValue = 1; view.stopMotion()
     }
     private func dismiss(after delay: Double) {

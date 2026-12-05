@@ -1,0 +1,361 @@
+{
+  "cellSize" : 192,
+  "clips" : {
+    "bellyPurr" : {
+      "anchor" : "ground",
+      "fps" : 5,
+      "frames" : [
+        14,
+        15
+      ],
+      "loop" : true
+    },
+    "climb" : {
+      "anchor" : "wallRight",
+      "fps" : 6,
+      "frames" : [
+        16,
+        17
+      ],
+      "loop" : true
+    },
+    "crouch" : {
+      "anchor" : "ground",
+      "fps" : 4,
+      "frames" : [
+        10
+      ],
+      "loop" : true
+    },
+    "curledSleep" : {
+      "anchor" : "ground",
+      "fps" : 2,
+      "frames" : [
+        23
+      ],
+      "loop" : true
+    },
+    "dangleKick" : {
+      "anchor" : "scruff",
+      "fps" : 9,
+      "frames" : [
+        12,
+        13
+      ],
+      "loop" : true
+    },
+    "dizzy" : {
+      "anchor" : "ground",
+      "fps" : 4,
+      "frames" : [
+        22
+      ],
+      "loop" : true
+    },
+    "eatTreat" : {
+      "anchor" : "ground",
+      "fps" : 5,
+      "frames" : [
+        10,
+        8,
+        10
+      ],
+      "loop" : true
+    },
+    "edgePeek" : {
+      "anchor" : "wallRight",
+      "fps" : 2,
+      "frames" : [
+        18,
+        18,
+        19
+      ],
+      "loop" : true
+    },
+    "happyJump" : {
+      "anchor" : "ground",
+      "fps" : 5,
+      "frames" : [
+        11,
+        8
+      ],
+      "loop" : true
+    },
+    "lowSigh" : {
+      "anchor" : "ground",
+      "fps" : 4,
+      "frames" : [
+        1,
+        2
+      ],
+      "loop" : true
+    },
+    "pounce" : {
+      "anchor" : "ground",
+      "fps" : 6,
+      "frames" : [
+        10,
+        11
+      ],
+      "loop" : false
+    },
+    "sitIdle" : {
+      "anchor" : "ground",
+      "fps" : 2,
+      "frames" : [
+        8,
+        8,
+        9,
+        8
+      ],
+      "loop" : true
+    },
+    "splatFlop" : {
+      "anchor" : "ground",
+      "fps" : 2,
+      "frames" : [
+        22
+      ],
+      "loop" : true
+    },
+    "sprint" : {
+      "anchor" : "ground",
+      "fps" : 11,
+      "frames" : [
+        4,
+        5,
+        6,
+        7
+      ],
+      "loop" : true
+    },
+    "startled" : {
+      "anchor" : "ground",
+      "fps" : 6,
+      "frames" : [
+        20
+      ],
+      "loop" : false
+    },
+    "tauntBlepp" : {
+      "anchor" : "ground",
+      "fps" : 3,
+      "frames" : [
+        21,
+        9,
+        21
+      ],
+      "loop" : true
+    },
+    "walk" : {
+      "anchor" : "ground",
+      "fps" : 8,
+      "frames" : [
+        0,
+        1,
+        2,
+        3
+      ],
+      "loop" : true
+    }
+  },
+  "cols" : 6,
+  "frames" : [
+    {
+      "anchor" : "ground",
+      "col" : 0,
+      "footNormY" : 0.052083333333333336,
+      "id" : "walk_0",
+      "index" : 0,
+      "row" : 0
+    },
+    {
+      "anchor" : "ground",
+      "col" : 1,
+      "footNormY" : 0.052083333333333336,
+      "id" : "walk_1",
+      "index" : 1,
+      "row" : 0
+    },
+    {
+      "anchor" : "ground",
+      "col" : 2,
+      "footNormY" : 0.052083333333333336,
+      "id" : "walk_2",
+      "index" : 2,
+      "row" : 0
+    },
+    {
+      "anchor" : "ground",
+      "col" : 3,
+      "footNormY" : 0.052083333333333336,
+      "id" : "walk_3",
+      "index" : 3,
+      "row" : 0
+    },
+    {
+      "anchor" : "ground",
+      "col" : 4,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sprint_0",
+      "index" : 4,
+      "row" : 0
+    },
+    {
+      "anchor" : "ground",
+      "col" : 5,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sprint_1",
+      "index" : 5,
+      "row" : 0
+    },
+    {
+      "anchor" : "ground",
+      "col" : 0,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sprint_2",
+      "index" : 6,
+      "row" : 1
+    },
+    {
+      "anchor" : "ground",
+      "col" : 1,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sprint_3",
+      "index" : 7,
+      "row" : 1
+    },
+    {
+      "anchor" : "ground",
+      "col" : 2,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sit_0",
+      "index" : 8,
+      "row" : 1
+    },
+    {
+      "anchor" : "ground",
+      "col" : 3,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sit_1",
+      "index" : 9,
+      "row" : 1
+    },
+    {
+      "anchor" : "ground",
+      "col" : 4,
+      "footNormY" : 0.052083333333333336,
+      "id" : "crouch_0",
+      "index" : 10,
+      "row" : 1
+    },
+    {
+      "anchor" : "ground",
+      "col" : 5,
+      "footNormY" : 0.052083333333333336,
+      "id" : "pounce_0",
+      "index" : 11,
+      "row" : 1
+    },
+    {
+      "anchor" : "scruff",
+      "col" : 0,
+      "footNormY" : 0.052083333333333336,
+      "id" : "dangle_0",
+      "index" : 12,
+      "row" : 2
+    },
+    {
+      "anchor" : "scruff",
+      "col" : 1,
+      "footNormY" : 0.052083333333333336,
+      "id" : "dangle_1",
+      "index" : 13,
+      "row" : 2
+    },
+    {
+      "anchor" : "ground",
+      "col" : 2,
+      "footNormY" : 0.052083333333333336,
+      "id" : "belly_0",
+      "index" : 14,
+      "row" : 2
+    },
+    {
+      "anchor" : "ground",
+      "col" : 3,
+      "footNormY" : 0.052083333333333336,
+      "id" : "belly_1",
+      "index" : 15,
+      "row" : 2
+    },
+    {
+      "anchor" : "wallRight",
+      "col" : 4,
+      "footNormY" : 0.052083333333333336,
+      "id" : "climb_0",
+      "index" : 16,
+      "row" : 2
+    },
+    {
+      "anchor" : "wallRight",
+      "col" : 5,
+      "footNormY" : 0.052083333333333336,
+      "id" : "climb_1",
+      "index" : 17,
+      "row" : 2
+    },
+    {
+      "anchor" : "wallRight",
+      "col" : 0,
+      "footNormY" : 0.052083333333333336,
+      "id" : "edgePeek_0",
+      "index" : 18,
+      "row" : 3
+    },
+    {
+      "anchor" : "wallRight",
+      "col" : 1,
+      "footNormY" : 0.052083333333333336,
+      "id" : "edgePeek_1",
+      "index" : 19,
+      "row" : 3
+    },
+    {
+      "anchor" : "ground",
+      "col" : 2,
+      "footNormY" : 0.052083333333333336,
+      "id" : "startled_0",
+      "index" : 20,
+      "row" : 3
+    },
+    {
+      "anchor" : "ground",
+      "col" : 3,
+      "footNormY" : 0.052083333333333336,
+      "id" : "taunt_0",
+      "index" : 21,
+      "row" : 3
+    },
+    {
+      "anchor" : "ground",
+      "col" : 4,
+      "footNormY" : 0.052083333333333336,
+      "id" : "splat_0",
+      "index" : 22,
+      "row" : 3
+    },
+    {
+      "anchor" : "ground",
+      "col" : 5,
+      "footNormY" : 0.052083333333333336,
+      "id" : "sleep_0",
+      "index" : 23,
+      "row" : 3
+    }
+  ],
+  "height" : 768,
+  "imageFile" : "spirit-astralKitty-atlas.heic",
+  "rows" : 4,
+  "width" : 1152
+}
