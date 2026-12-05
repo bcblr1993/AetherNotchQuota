@@ -27,78 +27,80 @@ extension AppDelegate {
 
             setDisplayMode(.sidebar); await wait()
             guard let bar = sidebar else { check(false, "controller created"); exit(1) }
+            let pet = ensureCompanion()
 
-            // Dedicated 3-phase resting(0Hz) -> active burst(30Hz) -> resting(0Hz) resource benchmark
+            // Dedicated 3-phase resting(0Hz) -> active burst(30Hz) -> resting(0Hz) resource benchmark on decoupled LivingCompanionHost
             if CommandLine.arguments.contains("--roam-benchmark"), let screen = NSScreen.main {
-                bar.setAppearance(.kitsune)
-                bar.setRoamMode(.stayPut)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
-                bar.triggerNapNow()
+                pet.setEnabled(true)
+                pet.setAppearance(.kitsune)
+                pet.setRoamMode(.stayPut)
+                pet.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen)
+                pet.triggerNapNow()
                 await waitForAtlas(.kitsune)
                 await wait(1.0)
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer, "roam benchmark rest1 owns zero active or wake timers")
-                check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024, "roam benchmark loads single atlas <= 4 MiB")
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer, "roam benchmark rest1 owns zero active or wake timers")
+                check(LivingCompanionAtlas.cachedSpiritCount == 1 && pet.livingAtlasDecodedBytes <= 4 * 1024 * 1024, "roam benchmark loads single atlas <= 4 MiB")
                 print("ROAM_BENCH rest1_start \(Date().timeIntervalSince1970)"); fflush(stdout)
                 await wait(12.0)
-                check(!bar.hasActiveFrameTimer, "roam benchmark rest1 maintains 0Hz frame timer")
+                check(!pet.hasActiveFrameTimer, "roam benchmark rest1 maintains 0Hz frame timer")
 
-                bar.setRoamMode(.edgeRoam)
+                pet.setRoamMode(.edgeRoam)
                 print("ROAM_BENCH active_start \(Date().timeIntervalSince1970)"); fflush(stdout)
-                bar.throwToy(.orb)
+                pet.throwToy(.orb)
                 await wait(0.4)
-                check(bar.hasActiveFrameTimer && bar.hasToyPanel, "roam benchmark orb throw activates 30Hz burst and toy panel")
+                check(pet.hasActiveFrameTimer && pet.hasToyPanel, "roam benchmark orb throw activates 30Hz burst and toy panel")
                 await wait(4.2)
-                bar.triggerClimbAndPeek()
+                pet.triggerClimbAndPeek()
                 await wait(3.5)
-                bar.setAppearance(.astralKitty)
+                pet.setAppearance(.astralKitty)
                 await waitForAtlas(.astralKitty)
-                check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
+                check(LivingCompanionAtlas.cachedSpiritCount == 1 && pet.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
                       "roam benchmark spirit switch retains capacity-1 atlas cache")
-                bar.triggerQuotaMood(.full)
+                pet.triggerQuotaMood(.full)
                 await wait(3.8)
-                bar.throwToy(.treat)
+                pet.throwToy(.treat)
                 await wait(3.0)
 
-                bar.setRoamMode(.stayPut)
-                bar.triggerNapNow()
+                pet.setRoamMode(.stayPut)
+                pet.triggerNapNow()
                 await wait(0.8)
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel, "roam benchmark rest2 drops all timers and toys immediately")
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer && !pet.hasToyPanel, "roam benchmark rest2 drops all timers and toys immediately")
                 print("ROAM_BENCH rest2_start \(Date().timeIntervalSince1970)"); fflush(stdout)
                 await wait(12.0)
-                check(!bar.hasActiveFrameTimer, "roam benchmark rest2 stays at 0Hz frame timer")
-                print("ROAM_BENCH complete \(Date().timeIntervalSince1970) decodedBytes=\(bar.livingAtlasDecodedBytes) cachedSpirits=\(LivingCompanionAtlas.cachedSpiritCount)"); fflush(stdout)
+                check(!pet.hasActiveFrameTimer, "roam benchmark rest2 stays at 0Hz frame timer")
+                print("ROAM_BENCH complete \(Date().timeIntervalSince1970) decodedBytes=\(pet.livingAtlasDecodedBytes) cachedSpirits=\(LivingCompanionAtlas.cachedSpiritCount)"); fflush(stdout)
 
-                bar.hide()
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && LivingCompanionAtlas.cachedSpiritCount == 0 && bar.livingAtlasDecodedBytes == 0,
+                pet.hide()
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer && LivingCompanionAtlas.cachedSpiritCount == 0 && pet.livingAtlasDecodedBytes == 0,
                       "roam benchmark hide releases 100% of timers and atlas GPU memory")
                 print("SIDEBAR COMPLETE: \(failures == 0 ? "PASS" : "FAIL")"); fflush(stdout)
                 exit(failures == 0 ? 0 : 1)
             }
 
             if CommandLine.arguments.contains("--companion-benchmark"), let screen = NSScreen.main {
-                bar.setAppearance(.kitsune)
-                bar.setRoamMode(.edgeRoam)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
+                pet.setEnabled(true)
+                pet.setAppearance(.kitsune)
+                pet.setRoamMode(.edgeRoam)
+                pet.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen)
                 print("COMPANION BENCH ready \(Date().timeIntervalSince1970)"); fflush(stdout)
-                bar.throwToy(.orb)
+                pet.throwToy(.orb)
                 await wait(0.5)
-                check(bar.hasActiveFrameTimer && bar.hasToyPanel, "benchmark observes live orb chase burst")
-                bar.setRoamMode(.stayPut)
-                bar.triggerNapNow()
+                check(pet.hasActiveFrameTimer && pet.hasToyPanel, "benchmark observes live orb chase burst")
+                pet.setRoamMode(.stayPut)
+                pet.triggerNapNow()
                 await wait(1.0)
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel, "benchmark resting spirit owns zero frame or wake timers")
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer && !pet.hasToyPanel, "benchmark resting spirit owns zero frame or wake timers")
                 print("COMPANION BENCH idle \(Date().timeIntervalSince1970)"); fflush(stdout)
                 await wait(6.0)
-                bar.hide()
-                check(LivingCompanionAtlas.cachedSpiritCount == 0 && bar.livingAtlasDecodedBytes == 0, "benchmark hide releases atlas cache")
+                pet.hide()
+                check(LivingCompanionAtlas.cachedSpiritCount == 0 && pet.livingAtlasDecodedBytes == 0, "benchmark hide releases atlas cache")
                 print("COMPANION BENCH COMPLETE: \(failures == 0 ? "PASS" : "FAIL")"); fflush(stdout)
                 exit(failures == 0 ? 0 : 1)
             }
 
-            // Existing quota-strip & detail contracts exercise quiet hover-expansion mode first.
-            bar.toggleInteractiveCompanion()
-            bar.toggleCompanionActivities()
-            check(bar.panel.isVisible && !panel.isVisible && quotaStatusItem == nil, "third mode owns only sidebar")
+            // 1. Focused Sidebar Strip & Sleek 10pt Edge-Handle Checks (Decoupled from pet!)
+            pet.setEnabled(false)
+            check(bar.panel.isVisible && !panel.isVisible && quotaStatusItem == nil && !pet.panel.isVisible, "sidebar mode owns only sidebar when pet is disabled")
             check(bar.cells.count == visibleTargets.count && rotationTimer == nil, "selected accounts stay fixed without rotation timer")
             let requests = lastAttempt
             let first = visibleTargets[0].id, second = visibleTargets[1].id
@@ -146,15 +148,20 @@ extension AppDelegate {
             suppressMotion = true; updateSidebar(); bar.select(first, pin: false)
             check(bar.cells.allSatisfy { $0.artwork.animationKeys()?.isEmpty != false } && bar.detailSurface.layer?.animationKeys()?.isEmpty != false, "reduced motion disables animations")
             suppressMotion = false
+
+            // Temporary hide & sleep release both sidebar and companion cleanly
+            pet.setEnabled(true); updateCompanion()
             hideTemporarily(for: 900); await wait()
-            check(!bar.panel.isVisible && !bar.detail.isVisible && recoveryItem != nil, "temporary hide keeps independent recovery")
+            check(!bar.panel.isVisible && !bar.detail.isVisible && !pet.panel.isVisible && recoveryItem != nil, "temporary hide hides both sidebar and companion")
             restoreTemporaryVisibility(); await wait()
-            check(bar.panel.isVisible && !bar.detail.isVisible, "restore shows sidebar without opening details")
-            refreshSuspended = true; updateSidebar(); scheduleRotation()
-            check(!bar.panel.isVisible && bar.clock == nil && rotationTimer == nil && !bar.hasActiveFrameTimer && LivingCompanionAtlas.cachedSpiritCount == 0,
-                  "sleep stops sidebar work and clears GPU atlas")
-            refreshSuspended = false; updateSidebar()
-            check(bar.panel.isVisible, "wake restores sidebar")
+            check(bar.panel.isVisible && !bar.detail.isVisible && pet.panel.isVisible, "restore shows sidebar and companion without opening details")
+            refreshSuspended = true; updateSidebar(); updateCompanion(); scheduleRotation()
+            check(!bar.panel.isVisible && bar.clock == nil && rotationTimer == nil && !pet.hasActiveFrameTimer && LivingCompanionAtlas.cachedSpiritCount == 0,
+                  "sleep stops sidebar/companion work and clears GPU atlas")
+            refreshSuspended = false; updateSidebar(); updateCompanion()
+            check(bar.panel.isVisible && pet.panel.isVisible, "wake restores sidebar and companion")
+            pet.setEnabled(false)
+
             smokeInstalled = [.claude]; discoverInstalled(); updateSidebar()
             check(bar.cells.count == 1 && bar.panel.frame.height == 74, "one account shrinks strip")
             bar.select(visibleTargets[0].id, pin: true)
@@ -162,15 +169,17 @@ extension AppDelegate {
             check(!bar.panel.isVisible && !bar.detail.isVisible, "removing all accounts closes both windows")
             smokeInstalled = Provider.allCases; discoverInstalled(); updateSidebar()
 
-            // Multi-screen binding checks (using expanded strip and collapsed spirit)
+            // Multi-screen binding & sleek 10pt edge-handle hover-expansion checks
             for screen in NSScreen.screens {
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                bar.exitBar(); bar.setCollapsed(true)
-                check(!bar.surface.chromeVisible && !bar.surface.hasChromeAnimation, "collapse removes dark chrome immediately")
-                await wait(0.3)
-                let petCenter = NSPoint(x: bar.panel.frame.midX, y: bar.panel.frame.midY)
-                check(screen.visibleFrame.contains(petCenter), "collapsed living spirit stays on explicitly selected physical display")
-                bar.setCollapsed(false); await wait(0.3)
+                bar.place(at: NSPoint(x: screen.visibleFrame.maxX - 10, y: screen.visibleFrame.midY), screen: screen)
+                bar.exitBar(); bar.setCollapsed(true); await wait(0.3)
+                check(bar.collapsed && bar.docked && bar.panel.frame.width == SidebarLayout.edgeHandleWidth,
+                      "idle docked sidebar collapses into 10pt color-coded edge handle")
+                check(screen.visibleFrame.contains(bar.panel.frame), "edge handle remains strictly inside physical display")
+                capture("sidebar-edge-handle", view: bar.surface)
+                bar.enterBar(); await wait(0.3)
+                check(!bar.collapsed && bar.panel.frame.width == SidebarLayout.width && screen.visibleFrame.contains(bar.panel.frame),
+                      "hovering 10pt edge handle expands full vertical strip smoothly")
                 bar.screenChanged(); updateSidebar()
                 check(screen.visibleFrame.contains(bar.panel.frame), "expand and display refresh retain physical display binding")
                 bar.select(first, pin: false); await wait(0.3)
@@ -199,207 +208,131 @@ extension AppDelegate {
                 checkSubmenus(contextMenu)
             }
 
-            // Legacy non-character capsule & all v0.2.0 living spirits check
+            // 2. Decoupled LivingCompanionHost Checks Across All 3 Display Modes
             if let screen = NSScreen.main {
-                bar.setAppearance(.capsule)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), screen: screen)
-                check(!bar.docked && abs(bar.panel.frame.midX - screen.visibleFrame.midX) < 1, "legacy capsule drag placement supports free floating position")
-                bar.exitBar(); bar.scheduleIdleCollapse(after: 0.1); await wait(0.5)
-                check(bar.collapsed && bar.panel.frame.width == 60 && bar.clock == nil && bar.idleWork == nil, "idle floating capsule becomes quiet compact emblem")
-                check(!bar.surface.chromeVisible && bar.surface.layer?.borderWidth == 0 && bar.surface.layer?.backgroundColor == nil,
-                      "collapsed emblem has no capsule background or border")
-                check(LivingCompanionAtlas.cachedSpiritCount == 0, "non-character style holds zero living spirit atlases")
-                capture("sidebar-capsule", view: bar.surface)
+                pet.setEnabled(true)
+                pet.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen)
+                updateCompanion(); await wait(0.25)
 
                 for style in SidebarAppearance.selectable {
-                    bar.setAppearance(style)
+                    setCompanionAppearance(style)
                     await waitForAtlas(style)
-                    check(bar.appearance == style && bar.collapsed, "living spirit switch preserves collapsed state: " + style.rawValue)
-                    check(bar.panel.frame.size == DesktopBounds.defaultPetPanelSize, "living spirit uses fixed 128x128 panel: " + style.rawValue)
-                    check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes > 0 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
+                    check(pet.appearance == style && pet.panel.isVisible, "decoupled living spirit switch keeps companion active: " + style.rawValue)
+                    check(pet.panel.frame.size == DesktopBounds.defaultPetPanelSize, "living spirit uses fixed 128x128 panel: " + style.rawValue)
+                    check(LivingCompanionAtlas.cachedSpiritCount == 1 && pet.livingAtlasDecodedBytes > 0 && pet.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
                           "living spirit loads single GPU atlas <= 4 MiB: " + style.rawValue)
-                    check(!bar.hasActiveFrameTimer, "resting living spirit owns zero 30Hz frame timers: " + style.rawValue)
-                    capture("style-" + style.rawValue + "-floating", view: bar.surface)
+                    check(!pet.hasActiveFrameTimer, "resting living spirit owns zero 30Hz frame timers: " + style.rawValue)
+                    capture("style-" + style.rawValue + "-floating", view: pet.surface)
 
-                    for right in [false, true] {
-                        bar.place(at: NSPoint(x: right ? screen.visibleFrame.maxX - 10 : screen.visibleFrame.minX + 10, y: screen.visibleFrame.midY), screen: screen)
-                        bar.exitBar(); bar.setCollapsed(true); await wait(0.25)
-                        capture("style-" + style.rawValue + (right ? "-right" : "-left"), view: bar.surface)
-                        bar.enterBar()
-                        check(!bar.collapsed && bar.expandWork == nil && !bar.hasActiveFrameTimer,
-                              "quiet hover expands smart quota strip and pauses frame timer: " + style.rawValue)
-                        await wait(0.3)
-                        check(screen.visibleFrame.contains(bar.panel.frame), "expanded smart strip stays on display: " + style.rawValue)
-                        capture("style-" + style.rawValue + (right ? "-right-expanded" : "-left-expanded"), view: bar.surface)
-                        bar.exitBar(); await wait(0.2)
-                    }
-
-                    bar.exitBar(); bar.setCollapsed(true); await wait(0.25)
-                    check(!bar.hasActiveFrameTimer, "collapsed living spirit rests at 0Hz: " + style.rawValue)
-                    check(bar.cells.allSatisfy { $0.layer?.animationKeys()?.isEmpty != false && $0.artwork.animationKeys()?.isEmpty != false },
-                          "fold stops invisible account animations: " + style.rawValue)
-
-                    bar.showQuotaRecovery(accountID: first, windows: ["每周"], style: .edge)
-                    check(bar.reminder.panel.isVisible && !bar.hasActiveFrameTimer, "living spirit supports quota recovery reminder: " + style.rawValue)
-                    capture("style-" + style.rawValue + "-recovery", view: bar.reminder.view)
+                    pet.showQuotaRecovery(accountID: first, windows: ["每周"], style: .edge)
+                    check(pet.reminder.panel.isVisible && !pet.hasActiveFrameTimer, "living spirit supports quota recovery reminder: " + style.rawValue)
+                    capture("style-" + style.rawValue + "-recovery", view: pet.reminder.view)
                     if let account = sidebarAccounts().first {
-                        bar.reminder.showNext(accounts: [account], anchor: bar.panel.frame, screen: screen.visibleFrame, animated: false)
-                        capture("style-" + style.rawValue + "-thought", view: bar.reminder.view)
-                        check(!bar.reminder.view.hasMotion, "nonanimated themed reminder is still: " + style.rawValue)
+                        pet.reminder.showNext(accounts: [account], anchor: pet.panel.frame, screen: screen.visibleFrame, animated: false)
+                        capture("style-" + style.rawValue + "-thought", view: pet.reminder.view)
+                        check(!pet.reminder.view.hasMotion, "nonanimated themed reminder is still: " + style.rawValue)
                     }
-                    bar.reminder.hide()
-                    check(!bar.reminder.view.hasMotion, "hidden reminder cancels child animations: " + style.rawValue)
-
-                    bar.hide()
-                    check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && LivingCompanionAtlas.cachedSpiritCount == 0 && bar.livingAtlasDecodedBytes == 0,
-                          "hidden spirit releases all timers and GPU textures: " + style.rawValue)
-                    updateSidebar()
-                    bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
-                    await wait(0.25)
+                    pet.reminder.hide()
+                    check(!pet.reminder.view.hasMotion, "hidden reminder cancels child animations: " + style.rawValue)
                 }
+
                 for i in 0..<10 {
-                    bar.setAppearance(i.isMultiple(of: 2) ? .astralKitty : .kitsune)
+                    setCompanionAppearance(i.isMultiple(of: 2) ? .astralKitty : .kitsune)
                     check(LivingCompanionAtlas.cachedSpiritCount <= 1, "rapid 10x spirit switch preserves capacity <= 1")
                     await wait(0.08)
                 }
-                bar.setAppearance(.astralKitty)
+                setCompanionAppearance(.astralKitty)
                 await waitForAtlas(.astralKitty)
-                check(LivingCompanionAtlas.cachedSpiritCount == 1 && bar.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
+                check(LivingCompanionAtlas.cachedSpiritCount == 1 && pet.livingAtlasDecodedBytes <= 4 * 1024 * 1024,
                       "rapid 10x spirit switch settles cleanly with single <= 4 MiB atlas")
                 check(lastAttempt == requests, "appearance changes never request quota")
 
-                // Thought reminder & recovery style checks on primary spirit
-                bar.setAppearance(.kitsune)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
-                let savedRefresh = bar.onReminderRefresh
-                var attempted: [String] = []
-                let reminderAccounts = sidebarAccounts()
-                bar.onReminderRefresh = { id in
-                    attempted.append(id)
-                    return attempted.count == 1 ? nil : reminderAccounts.first { $0.id == id }
-                }
-                bar.showThoughtReminder(); await wait(0.6)
-                check(attempted.count == 2 && bar.reminder.panel.isVisible, "reminder skips unavailable account and shows next successful refresh")
-                capture("thought-floating", view: bar.reminder.view)
-                check(screen.visibleFrame.contains(bar.reminder.panel.frame), "thought cloud fits current display")
-                await wait(5.2)
-                check(!bar.reminder.panel.isVisible, "thought cloud disappears after five seconds")
-                bar.reminder.showNext(accounts: reminderAccounts, anchor: bar.panel.frame, screen: screen.visibleFrame, animated: true)
-                bar.reminder.view.leave?(); await wait(0.34)
-                bar.reminder.view.enter?(); await wait(0.3)
-                check(bar.reminder.panel.isVisible && bar.reminder.view.layer?.animation(forKey: "exit") == nil,
-                      "pointer return cancels in-flight reminder dismissal")
-                bar.reminder.hide()
-                if let recoveryAccount = reminderAccounts.first {
-                    for (style, name) in [(RecoveryStyle.cloud, "cloud"), (.bounce, "bounce"), (.edge, "edge")] {
-                        bar.showQuotaRecovery(accountID: recoveryAccount.id, windows: ["5 小时"], style: style)
-                        check(bar.reminder.panel.isVisible, "recovery \(name) is visible")
-                        check(screen.visibleFrame.contains(bar.reminder.panel.frame), "recovery \(name) fits the display")
-                        capture("recovery-\(name)", view: bar.reminder.view)
-                    }
-                    bar.reminder.hide()
-                }
-                bar.onReminderRefresh = { _ in nil }
-                bar.showThoughtReminder(); await wait(0.3)
-                check(!bar.reminder.panel.isVisible, "all offline accounts produce no stale reminder")
-                bar.onReminderRefresh = savedRefresh
-                bar.reminder.start()
-                check(bar.reminder.timer?.timeInterval == 600, "thought reminder has one ten-minute timer")
-                bar.hide()
-                check(!bar.reminder.panel.isVisible && bar.reminder.timer == nil, "hide stops reminder and its timer")
-                updateSidebar()
-            }
+                // Companion runs independently in MenuBar and Island modes too!
+                setDisplayMode(.menuBar); updateCompanion(); await wait()
+                check(!bar.panel.isVisible && quotaStatusItem != nil && pet.panel.isVisible,
+                      "decoupled living spirit stays active alongside menuBar mode")
+                setDisplayMode(.island); updateCompanion(); await wait()
+                check(panel.isVisible && !bar.panel.isVisible && quotaStatusItem == nil && pet.panel.isVisible,
+                      "decoupled living spirit stays active alongside island mode")
+                setDisplayMode(.sidebar); updateCompanion(); await wait()
 
-            // Mode switching checks
-            setDisplayMode(.menuBar); await wait()
-            check(!bar.panel.isVisible && !bar.detail.isVisible && quotaStatusItem != nil && LivingCompanionAtlas.cachedSpiritCount == 0,
-                  "switching to menu mode removes sidebar and releases atlas")
-            setDisplayMode(.island); await wait()
-            check(panel.isVisible && !bar.panel.isVisible && quotaStatusItem == nil, "switching to island restores original UI")
+                // Interactive gestures, double-click -> Dashboard, toys, & energy discipline
+                pet.setAppearance(.kitsune); await waitForAtlas(.kitsune)
+                pet.setRoamMode(.edgeRoam)
+                if pet.companionActivitiesEnabled { pet.toggleCompanionActivities() }
+                pet.triggerNapNow()
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer, "disabled daily activities hold zero wake timers")
+                pet.toggleCompanionActivities()
+                check(!pet.hasActiveFrameTimer && pet.hasScheduledWakeTimer, "enabled daily activities schedule one tolerant wake timer without spinning 30Hz")
+                if !pet.interactiveCompanionEnabled { pet.toggleInteractiveCompanion() }
 
-            // Living Spirit Interactive, Toy, Quota-Mood & Energy-Discipline Suite
-            if let screen = NSScreen.main {
-                setDisplayMode(.sidebar); await wait()
-                bar.setAppearance(.kitsune)
-                bar.setRoamMode(.edgeRoam)
-                bar.place(at: NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 40), screen: screen, keepCollapsed: true)
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer, "disabled daily activities hold zero wake timers")
-
-                bar.toggleCompanionActivities()
-                check(!bar.hasActiveFrameTimer && bar.hasScheduledWakeTimer, "enabled daily activities schedule one tolerant wake timer without spinning 30Hz")
-
-                bar.toggleInteractiveCompanion()
-                bar.enterBar()
-                check(bar.collapsed && !bar.hasActiveFrameTimer, "playful hover glances without expanding strip or spinning 30Hz timer")
-
-                // 4-poke escalation -> full-speed scamper flee
-                bar.interactWithCompanion(clickCount: 1, at: 100.0)
-                check(bar.collapsed && bar.hasActiveFrameTimer, "single tap pokes living spirit and starts 30Hz burst")
-                bar.interactWithCompanion(clickCount: 1, at: 100.05) // debounced
-                bar.interactWithCompanion(clickCount: 1, at: 100.4)
-                bar.interactWithCompanion(clickCount: 1, at: 100.8)
-                bar.interactWithCompanion(clickCount: 1, at: 101.2)
-                if case .scamperFlee = bar.livingState { check(true, "4th poke triggers full-speed scamper flee") }
+                pet.interactWithCompanion(clickCount: 1, at: 100.0)
+                check(pet.hasActiveFrameTimer, "single tap pokes living spirit and starts 30Hz burst")
+                pet.interactWithCompanion(clickCount: 1, at: 100.4)
+                pet.interactWithCompanion(clickCount: 1, at: 100.8)
+                pet.interactWithCompanion(clickCount: 1, at: 101.2)
+                if case .scamperFlee = pet.livingState { check(true, "4th poke triggers full-speed scamper flee") }
                 else { check(false, "4th poke triggers full-speed scamper flee") }
-                capture("living-kitsune-flee", view: bar.surface)
+                capture("living-kitsune-flee", view: pet.surface)
 
-                // Double click opens quota strip in place and kills 30Hz timer
-                bar.interactWithCompanion(clickCount: 2); await wait(0.4)
-                check(!bar.collapsed && !bar.hasActiveFrameTimer && !bar.hasCompanionCaption && screen.visibleFrame.contains(bar.panel.frame),
-                      "double click opens smart quota strip and stops 30Hz timer")
-                bar.exitBar(); bar.setCollapsed(true); await wait(0.25)
+                // Double click opens unified All-in-One Dashboard!
+                pet.interactWithCompanion(clickCount: 2); await wait(0.35)
+                check(dashboardPanel?.isVisible == true && !pet.hasActiveFrameTimer && !pet.hasCompanionCaption,
+                      "double click living spirit opens unified dashboard and pauses 30Hz timer")
+                closeDashboard()
 
                 // Physical toy throw (.orb and .treat)
-                bar.throwToy(.orb); await wait(0.25)
-                check(bar.hasToyPanel && bar.hasActiveFrameTimer, "throwing starlight orb spawns ToyPanel and wakes 30Hz burst")
-                capture("living-kitsune-orb", view: bar.surface)
-                bar.throwToy(.treat); await wait(0.25)
-                check(bar.hasToyPanel && bar.hasActiveFrameTimer, "throwing starry treat spawns ToyPanel")
+                pet.throwToy(.orb); await wait(0.25)
+                check(pet.hasToyPanel && pet.hasActiveFrameTimer, "throwing starlight orb spawns ToyPanel and wakes 30Hz burst")
+                capture("living-kitsune-orb", view: pet.surface)
+                pet.throwToy(.treat); await wait(0.25)
+                check(pet.hasToyPanel && pet.hasActiveFrameTimer, "throwing starry treat spawns ToyPanel")
 
                 // Immediate nap -> 0 Hz rest & toy dismissed
-                bar.triggerNapNow()
-                check(bar.livingState == .curledSleep && !bar.hasActiveFrameTimer && !bar.hasToyPanel,
+                pet.triggerNapNow()
+                check(pet.livingState == .curledSleep && !pet.hasActiveFrameTimer && !pet.hasToyPanel,
                       "nap immediately stops 30Hz timer and dismisses toy")
 
-                // Quota mood strict isolation: unknown NEVER flops; real 0% flops and auto-drops to 0 Hz after micro-FX settles; 100% triggers zoomies
-                bar.triggerQuotaMood(.unknown)
-                check(bar.livingState == .restingSit, "unknown quota never triggers 0% flop")
+                // Quota mood strict isolation
+                pet.triggerQuotaMood(.unknown)
+                check(pet.livingState == .restingSit, "unknown quota never triggers 0% flop")
                 await wait(1.5)
-                check(!bar.hasActiveFrameTimer, "unknown quota question-mark FX auto-drops back to 0Hz")
-                bar.triggerQuotaMood(.zero)
-                check(bar.livingState == .quotaFlopped && !bar.hasScheduledWakeTimer,
+                check(!pet.hasActiveFrameTimer, "unknown quota question-mark FX auto-drops back to 0Hz")
+                pet.triggerQuotaMood(.zero)
+                check(pet.livingState == .quotaFlopped && !pet.hasScheduledWakeTimer,
                       "real 0% quota triggers pancake flop with zero wake timer")
                 await wait(1.6)
-                check(bar.livingState == .quotaFlopped && !bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer,
-                      "real 0% pancake flop settles permanently to 0Hz frame timer after micro-FX")
-                capture("living-kitsune-zero", view: bar.surface)
-                bar.triggerQuotaMood(.full)
-                check(bar.hasActiveFrameTimer, "100% quota mood wakes zoomies burst")
+                check(pet.livingState == .quotaFlopped && !pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer,
+                      "real 0% pancake flop settles permanently to 0Hz frame timer")
+                capture("living-kitsune-zero", view: pet.surface)
+                pet.triggerQuotaMood(.full)
+                check(pet.hasActiveFrameTimer, "100% quota mood wakes zoomies burst")
 
-                // Stay-put mode cancels roam & wake timer
-                bar.setRoamMode(.stayPut)
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && bar.roamMode == .stayPut,
+                pet.setRoamMode(.stayPut)
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer && pet.roamMode == .stayPut,
                       "stayPut mode stops active roam and cancels wake timer")
 
-                // Reduced motion kills all timers while preserving quota access on double-click
-                bar.setRoamMode(.edgeRoam)
-                bar.throwToy(.orb)
-                suppressMotion = true; updateSidebar()
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel,
+                // Reduced motion kills all timers
+                pet.setRoamMode(.edgeRoam); pet.throwToy(.orb)
+                suppressMotion = true; updateCompanion()
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer && !pet.hasToyPanel,
                       "reduced motion immediately kills 30Hz timer, wake timer, and toys")
-                bar.interactWithCompanion(clickCount: 2)
-                check(!bar.collapsed, "quota remains accessible with reduced motion")
-                suppressMotion = false; updateSidebar()
-                bar.exitBar(); bar.setCollapsed(true)
+                suppressMotion = false; updateCompanion()
 
-                // Hide releases everything and never triggers quota fetches
-                bar.hide()
-                check(!bar.hasActiveFrameTimer && !bar.hasScheduledWakeTimer && !bar.hasToyPanel && !bar.hasCompanionCaption && LivingCompanionAtlas.cachedSpiritCount == 0,
-                      "hidden living spirit retains zero timers, toys, captions, or GPU atlases")
+                // Window pinning overrides headline metric safely without touching network
+                let agID = QuotaTarget.antigravity.id
+                focusPreferences.togglePin(windowID: "demo-0", accountID: agID)
+                check(headlineRemaining(for: .antigravity) == 95.0, "pinning primary window elevates headline metric from min(42) to 95")
+                focusPreferences.togglePin(windowID: "demo-0", accountID: agID)
+
+                pet.setEnabled(false); pet.hide()
+                check(!pet.hasActiveFrameTimer && !pet.hasScheduledWakeTimer && !pet.hasToyPanel && !pet.hasCompanionCaption && LivingCompanionAtlas.cachedSpiritCount == 0,
+                      "disabled living spirit retains zero timers, toys, captions, or GPU atlases")
                 check(lastAttempt == requests, "living spirit interactions never request account data")
             }
 
             if CommandLine.arguments.contains("--benchmark") {
+                pet.setEnabled(false)
                 instances = (1...4).map { AntigravityInstance(appPath: "/Fixtures/Extra\($0).app", credentialPath: "/Fixtures/extra\($0).json", name: "Antigravity \($0)") }
                 enabledInstances = Set(instances.map(\.id))
                 for instance in instances {

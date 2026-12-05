@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
 
 extension AppDelegate {
     @objc func openPreferences() {
         activeMenu?.cancelTracking()
         if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 540), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.title = L10n.text("偏好设置…")
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: PreferencesView(app: self))
@@ -16,6 +17,7 @@ extension AppDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
         if !testMode { NSApp.activate(ignoringOtherApps: true) }
     }
+
     func setNoticeEnabled(_ enabled: Bool) {
         guard !demo, !testMode else { return }
         if !enabled {
@@ -33,11 +35,12 @@ extension AppDelegate {
             self.objectWillChange.send()
         }
     }
+
     /// Allowlist-only report: never serialize errors, identities, paths or payloads.
     func diagnosticSummary() -> String {
         var lines = ["AetherNotchQuota " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"),
                      "macOS " + ProcessInfo.processInfo.operatingSystemVersionString,
-                     "mode=\(displayMode.rawValue); accounts=\(visibleTargets.count)"]
+                     "mode=\(displayMode.rawValue); placement=\(islandPlacement.rawValue); accounts=\(visibleTargets.count)"]
         for (index, candidate) in visibleTargets.enumerated() {
             let state = states[candidate] ?? DisplayState()
             lines.append("account[\(index + 1)] provider=\(candidate.provider.rawValue); loading=\(state.loading); error=\(state.error != nil); stale=\(state.stale); windows=\(state.snapshot?.windows.count ?? 0)")
@@ -49,6 +52,7 @@ extension AppDelegate {
 @MainActor struct PreferencesView: View {
     @ObservedObject var app: AppDelegate
     @State private var report = ""
+    @State private var backupMessage = ""
     @State var selectedTab = 0
     private var simulated: Bool { app.demo || app.testMode }
     private func change(_ action: () -> Void) { action(); app.objectWillChange.send() }
@@ -59,6 +63,7 @@ extension AppDelegate {
             app.quotaNotifications.save(settings); app.objectWillChange.send()
         })
     }
+
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 6) {
@@ -76,9 +81,10 @@ extension AppDelegate {
                 default: display
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.padding(18).frame(width: 620, height: 540)
+        }.padding(18).frame(width: 620, height: 560)
             .background(Color(nsColor: .windowBackgroundColor))
     }
+
     private func navigationButton(_ index: Int, title: String, icon: String) -> some View {
         Button { selectedTab = index } label: {
             Label(L10n.text(title), systemImage: icon)
@@ -87,34 +93,64 @@ extension AppDelegate {
                 .background(RoundedRectangle(cornerRadius: 9).fill(selectedTab == index ? Color.accentColor.opacity(0.18) : Color.clear))
         }.buttonStyle(.plain).accessibilityAddTraits(selectedTab == index ? .isSelected : [])
     }
+
     private var display: some View {
         Form {
-            Picker(L10n.text("显示方式"), selection: Binding(get: { app.displayMode }, set: { mode in change { app.setDisplayMode(mode) } })) {
-                ForEach(DisplayMode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            Toggle(L10n.text("自动轮换（每分钟）"), isOn: Binding(get: { app.automaticRotation }, set: { _ in change { app.toggleAutomaticRotation() } })).disabled(app.displayMode == .sidebar)
-            if app.displayMode == .sidebar {
-                Picker(L10n.text("收起外观"), selection: Binding(get: { app.sidebar?.appearance ?? .kitsune }, set: { style in change { app.sidebar?.setAppearance(style) } })) {
-                    ForEach(SidebarAppearance.selectable, id: \.self) { Text($0.title).tag($0) }
+            Section(L10n.text("显示方式")) {
+                Picker(L10n.text("显示方式"), selection: Binding(get: { app.displayMode }, set: { mode in change { app.setDisplayMode(mode) } })) {
+                    ForEach(DisplayMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker(L10n.text("漫游方式"), selection: Binding(get: { app.sidebar?.roamMode ?? .edgeRoam }, set: { mode in change { app.setCompanionRoamMode(mode) } })) {
-                    ForEach(CompanionRoamMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                if app.displayMode == .island {
+                    Picker(L10n.text("顶部位置"), selection: Binding(get: { app.islandPlacement }, set: { p in change { app.setIslandPlacement(p) } })) {
+                        ForEach(IslandPlacement.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } else if app.displayMode == .menuBar {
+                    Picker(L10n.text("菜单栏样式"), selection: Binding(get: { app.menuBarStyle }, set: { s in change { app.setMenuBarStyle(s) } })) {
+                        ForEach(MenuBarStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } else if app.displayMode == .sidebar {
+                    Toggle(L10n.text("闲置时自动收起"), isOn: Binding(get: { app.sidebar?.autoCollapse ?? true }, set: { _ in change { app.toggleSidebarCollapse() } }))
+                    Text(L10n.text("收起后贴边显示彩色微把手，鼠标滑到边缘自动展开。"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle(L10n.text("小伙伴日常动作"), isOn: Binding(get: { app.sidebar?.companionActivitiesEnabled ?? true }, set: { _ in change { app.toggleCompanionActivities() } }))
-                Toggle(L10n.text("活泼互动模式"), isOn: Binding(get: { app.sidebar?.interactiveCompanionEnabled ?? true }, set: { _ in change { app.toggleInteractiveCompanion() } }))
-                Toggle(L10n.text("闲置时自动收起"), isOn: Binding(get: { app.sidebar?.autoCollapse ?? true }, set: { _ in change { app.toggleSidebarCollapse() } }))
-                Text(L10n.text("单击连戳可逗跑，长按翻肚皮，拖动可拎起轻抛，⌥点击扔球，双击随时查看额度。"))
-                    .font(.callout).foregroundStyle(.secondary)
+                Toggle(L10n.text("自动轮换（每分钟）"), isOn: Binding(get: { app.automaticRotation }, set: { _ in change { app.toggleAutomaticRotation() } })).disabled(app.displayMode == .sidebar)
+                HStack {
+                    Toggle(L10n.text("全局快捷键呼出总览"), isOn: Binding(get: { app.globalHotkeyEnabled }, set: { v in change { app.setGlobalHotkey(enabled: v, preset: app.globalHotkeyPreset) } }))
+                    Spacer()
+                    Picker("", selection: Binding(get: { app.globalHotkeyPreset }, set: { p in change { app.setGlobalHotkey(enabled: app.globalHotkeyEnabled, preset: p) } })) {
+                        ForEach(GlobalHotkeyPreset.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.labelsHidden().frame(width: 90).disabled(!app.globalHotkeyEnabled)
+                }
             }
-            Picker(L10n.text("语言"), selection: Binding(get: { AppLanguage.selection }, set: { language in
-                guard !simulated else { return }; AppLanguage.save(language); app.refreshLanguagePresentation()
-            })) { ForEach(AppLanguage.allCases, id: \.self) { Text($0.title).tag($0) } }.disabled(simulated)
-            Toggle(L10n.text("开机自动启动"), isOn: Binding(get: { !simulated && LaunchAtLogin.state.checkmark == .on }, set: { _ in change { app.toggleLaunchAtLogin() } })).disabled(simulated)
+
+            Section(L10n.text("桌面灵宠陪伴")) {
+                Toggle(L10n.text("启用桌面灵宠"), isOn: Binding(get: { app.companion?.enabled ?? false }, set: { _ in change { app.toggleDesktopCompanion() } }))
+                if app.companion?.enabled == true {
+                    Picker(L10n.text("灵宠主角"), selection: Binding(get: { app.companion?.appearance ?? .kitsune }, set: { style in change { app.setCompanionAppearance(style) } })) {
+                        ForEach(SidebarAppearance.selectable, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Picker(L10n.text("漫游方式"), selection: Binding(get: { app.companion?.roamMode ?? .edgeRoam }, set: { mode in change { app.setCompanionRoamMode(mode) } })) {
+                        ForEach(CompanionRoamMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Toggle(L10n.text("小伙伴日常动作"), isOn: Binding(get: { app.companion?.companionActivitiesEnabled ?? true }, set: { _ in change { app.toggleCompanionActivities() } }))
+                    Toggle(L10n.text("活泼互动模式"), isOn: Binding(get: { app.companion?.interactiveCompanionEnabled ?? true }, set: { _ in change { app.toggleInteractiveCompanion() } }))
+                    Text(L10n.text("单击连戳可逗跑，长按翻肚皮，拖动可拎起轻抛，⌥点击扔球，双击呼出全家桶总览。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            Section(L10n.text("通用")) {
+                Picker(L10n.text("语言"), selection: Binding(get: { AppLanguage.selection }, set: { language in
+                    guard !simulated else { return }; AppLanguage.save(language); app.refreshLanguagePresentation()
+                })) { ForEach(AppLanguage.allCases, id: \.self) { Text($0.title).tag($0) } }.disabled(simulated)
+                Toggle(L10n.text("开机自动启动"), isOn: Binding(get: { !simulated && LaunchAtLogin.state.checkmark == .on }, set: { _ in change { app.toggleLaunchAtLogin() } })).disabled(simulated)
+            }
         }.formStyle(.grouped)
     }
+
     private var accounts: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L10n.text("选择需要显示和查询的账号；额外实例默认关闭。")) .foregroundStyle(.secondary)
+            Text(L10n.text("选择需要显示和查询的账号；额外实例默认关闭。")).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(app.detectedApps.map(QuotaTarget.standard) + app.instances.map { QuotaTarget(provider: .antigravity, instance: $0) }, id: \.id) { candidate in
@@ -147,10 +183,11 @@ extension AppDelegate {
             }
         }.padding(20)
     }
+
     private var notices: some View {
         Form {
             Toggle(L10n.text("启用系统额度通知"), isOn: Binding(get: { app.quotaNotifications.preferences.enabled }, set: { app.setNoticeEnabled($0) })).disabled(simulated)
-            Text(L10n.text("首次读取不提醒；只使用成功刷新的额度，同一周期去重，不额外查询。")) .font(.callout).foregroundStyle(.secondary)
+            Text(L10n.text("首次读取不提醒；只使用成功刷新的额度，同一周期去重，不额外查询。")).font(.callout).foregroundStyle(.secondary)
             if !app.notificationStatus.isEmpty { Text(L10n.text(app.notificationStatus)).font(.caption) }
             Group {
                 Picker(L10n.text("低额度阈值"), selection: noticeBinding(\.threshold)) { Text("20%").tag(20); Text("10%").tag(10) }
@@ -170,8 +207,9 @@ extension AppDelegate {
             }.disabled(simulated || !app.quotaNotifications.preferences.enabled)
         }.formStyle(.grouped)
     }
+
     private var support: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("AetherNotchQuota " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development")).font(.title2.bold())
             HStack {
                 Button(app.appUpdates.menuTitle) { app.openUpdates() }.disabled(simulated || !app.appUpdates.canCheck)
@@ -179,7 +217,19 @@ extension AppDelegate {
             }
             Toggle(L10n.text("自动检查新版本（每天）"), isOn: Binding(get: { app.appUpdates.automaticallyChecks }, set: { _ in change { app.toggleUpdateChecks() } })).disabled(simulated)
             Divider()
-            Text(L10n.text("诊断摘要仅包含版本、显示模式和请求状态，不包含账号名称、凭据、路径或接口响应。")) .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.text("偏好设置备份与多机迁移（可存入 iCloud Drive，绝不包含登录凭据与令牌）："))
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button(L10n.text("导出偏好设置…")) { backupMessage = app.exportPreferencesBackup() ?? "" }.disabled(simulated)
+                    Button(L10n.text("导入偏好设置…")) { backupMessage = app.importPreferencesBackup() ?? "" }.disabled(simulated)
+                    if !backupMessage.isEmpty {
+                        Text(backupMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Divider()
+            Text(L10n.text("诊断摘要仅包含版本、显示模式和请求状态，不包含账号名称、凭据、路径或接口响应。")).foregroundStyle(.secondary)
             Button(L10n.text("预览诊断摘要")) { report = app.diagnosticSummary() }
             ScrollView { Text(report).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
             Button(L10n.text("复制摘要")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report, forType: .string) }.disabled(report.isEmpty)

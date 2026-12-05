@@ -20,11 +20,12 @@ extension AppDelegate {
     }
     func refreshLanguagePresentation() {
         activeMenu?.cancelTracking()
-        sidebar?.reminder.hide()
+        companion?.reminder.hide()
+        companion?.panel.title = L10n.text("桌面灵宠")
         sidebar?.panel.title = L10n.text("AetherNotchQuota 侧边栏")
         sidebar?.detail.title = L10n.text("AetherNotchQuota 账号详情")
         overviewModel.now = Date()
         updateRecoveryItem(); updateView()
-        if overviewPopover?.isShown == true || sidebar?.detail.isVisible == true { updateOverview() }
+        if overviewPopover?.isShown == true || sidebar?.detail.isVisible == true || dashboardPanel?.isVisible == true { updateOverview() }
     }
 }

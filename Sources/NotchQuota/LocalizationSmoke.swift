@@ -77,15 +77,17 @@ extension AppDelegate {
             if let content = overviewPopover?.contentViewController?.view { capture("localized-overview", content) }
             closeOverview()
             setDisplayMode(.sidebar); await wait()
+            let pet = ensureCompanion()
+            pet.setEnabled(true)
             if let first = visibleTargets.first {
                 sidebar?.select(first.id, pin: true); await wait()
                 if let detail = sidebar?.detailSurface { capture("localized-sidebar-detail", detail) }
                 sidebar?.dismiss(animated: false); sidebar?.exitBar(); sidebar?.setCollapsed(true); await wait()
-                sidebar?.showQuotaRecovery(accountID: first.id, windows: ["5 小时", "每周"], style: .cloud)
+                pet.showQuotaRecovery(accountID: first.id, windows: ["5 小时", "每周"], style: .cloud)
                 await wait()
-                check(sidebar?.reminder.panel.isVisible == true, "recovery reminder visible")
-                if let view = sidebar?.reminder.panel.contentView { capture("localized-recovery", view) }
-                sidebar?.reminder.hide()
+                check(pet.reminder.panel.isVisible == true, "recovery reminder visible")
+                if let view = pet.reminder.panel.contentView { capture("localized-recovery", view) }
+                pet.reminder.hide()
                 sidebar?.select(first.id, pin: true)
                 states[first] = DisplayState(error: "网络请求失败，请检查系统代理")
                 updateSidebar(); await wait()
@@ -103,7 +105,7 @@ extension AppDelegate {
             check(editor.up.intrinsicContentSize.width < 110 && editor.down.intrinsicContentSize.width < 110, "localized reorder buttons fit")
             states = cached
             check(lastAttempt == attempts, "language presentation makes no quota requests")
-            sidebar?.hide(); closeOverview()
+            sidebar?.hide(); pet.hide(); closeOverview()
             print("LOCALIZATION COMPLETE: \(failures == 0 ? "PASS" : "FAIL")"); fflush(stdout)
             AppLanguage.defaults.removePersistentDomain(forName: AppLanguage.smokeSuite)
             exit(failures == 0 ? 0 : 1)
